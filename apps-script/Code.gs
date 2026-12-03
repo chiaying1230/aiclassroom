@@ -23,7 +23,7 @@ const QUESTION_HEADERS = [
   '截止時間', '截止後', '最後修改', '課程ID',
   '即時回饋風格', '回饋補充指示', '自動分類',
   '學習目標', '評量方式',
-  '題型', '題型設定', '題目圖片', '題目用途'
+  '題型', '題型設定', '題目圖片', '題目用途', '分類指示'
 ];
 
 /* 學生重新送出時，自己勾選有沒有參考 AI 學習建議 */
@@ -47,7 +47,7 @@ const ANSWER_HEADERS = [
   '送出時間', 'AI分數', 'AI評語', 'AI信心', '教師分數',
   '教師評語', '狀態', '最後更新', 'AI教師口吻評語',
   'AI即時回饋', '繳交次數',
-  'AI草稿採用', '修改說明', 'AI建議採納', '作答資料'
+  'AI草稿採用', '修改說明', 'AI建議採納', '作答資料', 'AI介紹'
 ];
 
 /* 學生每次重新送出前，舊的版本存到這裡 */
@@ -87,7 +87,9 @@ const QCOL = {
   DEADLINE: 10, LATE_POLICY: 11, UPDATED: 12, COURSE: 13,
   FEEDBACK_STYLE: 14, FEEDBACK_NOTE: 15, AUTO_CLASSIFY: 16,
   OBJECTIVE: 17, ASSESSMENT: 18,
-  TYPE: 19, TYPE_SETTINGS: 20, IMAGES: 21, PURPOSE: 22
+  TYPE: 19, TYPE_SETTINGS: 20, IMAGES: 21, PURPOSE: 22,
+  // 老師給 AI 的分類指示（建議類別、分類時都會參考）
+  CLASSIFY_NOTE: 23
 };
 
 const COURSE_COL = {
@@ -131,7 +133,9 @@ const ACOL = {
   INSTANT_FEEDBACK: 15, VERSION: 16,
   DRAFT_ADOPTION: 17, REVISION_NOTE: 18, AI_ADOPTED: 19,
   // 選擇題、填空、連連看：學生的選擇與自動批改結果（JSON）
-  RESPONSE: 20
+  RESPONSE: 20,
+  // 「AI 介紹這份回答」的結果（JSON），回答沒改就不重新呼叫 AI
+  INTRO: 21
 };
 
 const CCOL = {
@@ -1378,6 +1382,10 @@ function getTeacherApiHandlers_() {
     unignoreRosterSubmitters: unignoreRosterSubmitters,
     exportResearchRecords: exportResearchRecords,
 
+    // AI 介紹回答、分類指示
+    introduceAnswer: introduceAnswer,
+    setClassifyInstruction: setClassifyInstruction,
+
     // 教學亮點投影片
     getLessonData: getLessonData,
     analyzeLessonQuestion: analyzeLessonQuestion,
@@ -2029,7 +2037,8 @@ function questionFromRow_(row, rowNumber) {
     typeSettings: parseJson_(row[QCOL.TYPE_SETTINGS - 1], {}),
     images: parseJson_(row[QCOL.IMAGES - 1], []).filter(function(id) { return /^[\w-]{10,100}$/.test(String(id)); }).slice(0, MAX_QUESTION_IMAGES),
     // 題目用途：課堂討論或回家作業（舊題目沒有填，當成課堂討論）
-    purpose: cleanPurpose_(row[QCOL.PURPOSE - 1])
+    purpose: cleanPurpose_(row[QCOL.PURPOSE - 1]),
+    classifyInstruction: cleanText_(row[QCOL.CLASSIFY_NOTE - 1])
   };
 }
 
@@ -2090,6 +2099,8 @@ function isLate_(submitted, deadline) {
  * 舊的題目表只有 9 欄，第一次寫入新欄位前自動補上標題。
  * 只會填空白的標題格，不會改到已經有的內容。
  */
+const MAX_CLASSIFY_NOTE = 500;
+
 const QUESTION_PURPOSES = { class: '課堂討論', homework: '回家作業' };
 
 function cleanPurpose_(value) {
@@ -2202,6 +2213,8 @@ function cleanQuestionInputBase_(data) {
     type: QUESTION_TYPES[cleanText_(data.type)] ? cleanText_(data.type) : 'essay',
     typeSettings: cleanTypeSettings_(cleanText_(data.type), data.typeSettings),
     hasPurpose: data.purpose !== undefined,
+    hasClassifyInstruction: data.classifyInstruction !== undefined,
+    classifyInstruction: cleanText_(data.classifyInstruction).substring(0, MAX_CLASSIFY_NOTE),
     purpose: cleanPurpose_(data.purpose),
     hasImages: Array.isArray(data.images),
     images: (Array.isArray(data.images) ? data.images : [])
@@ -3602,7 +3615,8 @@ function createQuestion(data) {
       q.type,
       JSON.stringify(q.typeSettings),
       JSON.stringify(q.images),
-      q.purpose
+      q.purpose,
+      cell_(q.classifyInstruction)
     ]], QUESTION_HEADERS.length);
 
     sheet.getRange(rowNumber, QCOL.DEADLINE).setNumberFormat('yyyy/mm/dd hh:mm');
@@ -3678,12 +3692,17 @@ function suggestCategoriesFromObjective(data) {
     };
   }
 
+  // 出題表單上還沒存的分類指示，以表單為準
+  if (data.classifyInstruction !== undefined) {
+    question = Object.assign({}, question, { classifyInstruction: cleanText_(data.classifyInstruction).substring(0, MAX_CLASSIFY_NOTE) });
+  }
+
   if (!question.content) {
     throw new Error('請先填寫題目內容');
   }
 
-  if (!cleanText_(question.objective) && !cleanText_(question.referenceAnswer)) {
-    throw new Error('請先填寫學習目標（或參考答案），AI 才知道要依什麼分類');
+  if (!cleanText_(question.objective) && !cleanText_(question.referenceAnswer) && !cleanText_(question.classifyInstruction)) {
+    throw new Error('請先填寫學習目標、參考答案或給 AI 的分類指示，AI 才知道要依什麼分類');
   }
 
   return { categories: cleanPresetCategories_(suggestCategoriesFromObjectiveWithAI_(question).categories) };
@@ -3772,6 +3791,11 @@ function updateQuestion(data) {
     if (q.hasPurpose) {
       ensureQuestionColumns_(sheet);
       sheet.getRange(rowNumber, QCOL.PURPOSE).setValue(q.purpose);
+    }
+
+    if (q.hasClassifyInstruction) {
+      ensureQuestionColumns_(sheet);
+      sheet.getRange(rowNumber, QCOL.CLASSIFY_NOTE).setValue(cell_(q.classifyInstruction));
     }
 
     if (q.hasImages) {
@@ -3894,7 +3918,8 @@ function copyQuestions(questionIds, targetCourseId) {
         q.type,
         JSON.stringify(q.typeSettings),
         JSON.stringify(q.images),
-        q.purpose
+        q.purpose,
+        cell_(q.classifyInstruction)
       ];
     });
 
@@ -4009,7 +4034,8 @@ function getTeacherQuestions(courseId) {
         type: q.type,
         typeSettings: q.typeSettings,
         images: q.images,
-        purpose: q.purpose
+        purpose: q.purpose,
+        classifyInstruction: q.classifyInstruction
       };
     })
     .reverse();
@@ -4667,6 +4693,8 @@ function getDiscussionBoard(questionId) {
       points: question.points,
       status: question.status,
       autoClassify: question.autoClassify,
+      objective: question.objective,
+      classifyInstruction: question.classifyInstruction,
       // 還沒有類別時，還差幾份回答才會自動建立
       autoWaiting: question.autoClassify && !categories.length
         ? Math.max(0, AUTO_CATEGORY_MIN - getAnswersForQuestion_(questionId).length)
@@ -4831,12 +4859,10 @@ function suggestCategories(questionId) {
     throw new Error('這一題還沒有學生回答，無法建議類別');
   }
 
-  // 呼叫 ai.gs
-  const result = suggestCategoriesWithAI_(
-    question,
-    answers,
-    getCategoriesForQuestion_(questionId)
-  );
+  // 老師有給分類指示時用 ai_instant.gs 的版本，沒有就照舊呼叫 ai.gs
+  const result = question.classifyInstruction
+    ? suggestCategoriesWithInstructionWithAI_(question, answers, getCategoriesForQuestion_(questionId))
+    : suggestCategoriesWithAI_(question, answers, getCategoriesForQuestion_(questionId));
 
   const categories = (result && Array.isArray(result.categories) ? result.categories : [])
     .map(function(item) {
@@ -8317,4 +8343,68 @@ function exportLessonToSlides(lessonId, shareEmail) {
     owner: scriptOwnerEmail_(),
     problems: problems
   };
+}
+
+
+
+/* =====================================================
+   課堂討論：老師給 AI 的分類指示
+===================================================== */
+
+function setClassifyInstruction(questionId, text) {
+
+  const question = requireQuestion_(cleanText_(questionId));
+  const note = cleanText_(text).substring(0, MAX_CLASSIFY_NOTE);
+
+  withLock_(function() {
+    const sheet = getQuestionSheet_();
+    ensureQuestionColumns_(sheet);
+    sheet.getRange(question.rowNumber, QCOL.CLASSIFY_NOTE).setValue(cell_(note));
+  });
+
+  return { classifyInstruction: note };
+}
+
+
+/* =====================================================
+   AI 介紹學生的回答（課堂討論、轉盤、教學投影片都可以用）
+   結果存在「學生作答」的「AI介紹」欄，回答沒改就直接用存好的。
+===================================================== */
+
+function introduceAnswer(answerId, refresh) {
+
+  answerId = cleanText_(answerId);
+
+  const question = requireAnswer_(answerId);
+  const sheet = getAnswerSheet_();
+  const values = sheet.getDataRange().getValues();
+  const index = findRowIndex_(values, answerId);
+  const answerText = cleanText_(values[index][ACOL.ANSWER - 1]);
+
+  if (!answerText) {
+    throw new Error('這份回答是空白的');
+  }
+
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, answerText)).substring(0, 16);
+  const saved = parseJson_(values[index][ACOL.INTRO - 1], null);
+
+  if (!refresh && saved && saved.hash === hash) {
+    saved.cached = true;
+    return saved;
+  }
+
+  const intro = introduceAnswerWithAI_(question, answerText);
+
+  intro.hash = hash;
+  intro.at = formatDate_(new Date());
+
+  withLock_(function() {
+    const again = getAnswerSheet_().getDataRange().getValues();
+    const i = findRowIndex_(again, answerId);
+    if (i < 0) return;
+    ensureColumns_(sheet, ANSWER_HEADERS);
+    sheet.getRange(i + 1, ACOL.INTRO).setNumberFormat('@').setValue(JSON.stringify(intro));
+  });
+
+  return intro;
 }

@@ -1040,6 +1040,8 @@
             <textarea id="presetCategories" class="short" placeholder="說出熱的方向：能說明熱從高溫處傳到低溫處
 提到周圍空氣：說明空氣在散熱中的角色
 以「冷」來解釋：認為冷會跑進水裡"></textarea>
+            <label for="classifyInstruction">🗒 給 AI 的分類指示 <span class="optional">（選填；AI 建議類別、分類時都會照著做）</span></label>
+            <textarea id="classifyInstruction" class="short" maxlength="500" placeholder="例如：依學生用到的科學概念分類；提到動漫或遊戲的另外放一類"></textarea>
             <div class="try-row">
               <button type="button" class="ghost" id="presetSuggestButton" onclick="suggestPreset()">🎯 依學習目標請 AI 建議</button>
               <span class="hint" id="presetMessage" role="status"></span>
@@ -1375,6 +1377,8 @@
           </div>
 
           <label class="check-row"><input type="checkbox" id="editAutoClassify"> 學生送出後，自動分類到課堂討論並標成已確認</label>
+          <label for="editClassifyInstruction">🗒 給 AI 的分類指示 <span class="optional">（選填；AI 建議類別、分類時都會照著做）</span></label>
+          <textarea id="editClassifyInstruction" class="short" maxlength="500" placeholder="例如：依學生用到的科學概念分類；提到動漫或遊戲的另外放一類"></textarea>
           <p class="hint">還沒有類別時，滿 5 份回答會自動建立類別；也可以先到課堂討論自己設定類別。之後每份新回答約 1 分鐘內會分好。</p>
         </div>
     </div>
@@ -2410,6 +2414,7 @@ function previewQuestionRAG() {
       objective: document.getElementById('objective').value.trim(),
       assessment: document.getElementById('assessment').value,
       presetCategories: parsePreset(document.getElementById('presetCategories').value),
+      classifyInstruction: document.getElementById('classifyInstruction').value.trim(),
       feedbackStyle: document.getElementById('instantStyle').value,
       feedbackNote: document.getElementById('instantNote').value.trim(),
       autoClassify: document.getElementById('autoClassify').checked
@@ -2468,7 +2473,7 @@ function previewQuestionRAG() {
         // 記住這次的設定，下次出題預設一樣
         saveInstantDefaults();
 
-        ['title', 'content', 'referenceAnswer', 'rubric', 'objective', 'presetCategories'].forEach(function(id) {
+        ['title', 'content', 'referenceAnswer', 'rubric', 'objective', 'presetCategories', 'classifyInstruction'].forEach(function(id) {
           document.getElementById(id).value = '';
         });
         // 題型保留（常常連出好幾題同題型），內容清空
@@ -2695,7 +2700,7 @@ function previewQuestionRAG() {
   const EDIT_FIELDS = [
     'editTitle', 'editContent', 'editPoints', 'editEnableAI', 'editStatus',
     'editDeadline', 'editAllowLate', 'editReferenceAnswer', 'editRubric',
-    'editInstantStyle', 'editInstantNote', 'editAutoClassify', 'editObjective', 'editAssessment'
+    'editInstantStyle', 'editInstantNote', 'editAutoClassify', 'editObjective', 'editAssessment', 'editClassifyInstruction'
   ];
 
   function editFormSnapshot() {
@@ -2731,6 +2736,7 @@ function previewQuestionRAG() {
     set('editReferenceAnswer', q.referenceAnswer);
     set('editRubric', q.rubric);
     set('editObjective', q.objective || '');
+    set('editClassifyInstruction', q.classifyInstruction || '');
     set('editAssessment', q.assessment === '描述性回饋' ? '描述性回饋' : '評分');
     document.getElementById('editPoints').disabled = false;
     updateAssessment('edit');
@@ -2988,7 +2994,8 @@ function previewQuestionRAG() {
       assessment: value('editAssessment'),
       feedbackStyle: value('editInstantStyle'),
       feedbackNote: value('editInstantNote'),
-      autoClassify: document.getElementById('editAutoClassify').checked
+      autoClassify: document.getElementById('editAutoClassify').checked,
+      classifyInstruction: value('editClassifyInstruction')
     };
 
     const typed = typePayload('edit');
@@ -4176,7 +4183,8 @@ function previewQuestionRAG() {
         content: document.getElementById('content').value,
         objective: document.getElementById('objective').value,
         referenceAnswer: document.getElementById('referenceAnswer').value,
-        rubric: document.getElementById('rubric').value
+        rubric: document.getElementById('rubric').value,
+        classifyInstruction: document.getElementById('classifyInstruction').value
       });
   }
 

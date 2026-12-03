@@ -355,6 +355,25 @@
     .cross-tag { font-size: 12px; font-weight: 700; color: #6446c0; }
 
     /* 標籤編輯視窗 */
+    .intro-dialog { border: none; border-radius: 16px; padding: 0; width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 40px); box-shadow: 0 20px 50px rgba(16, 24, 40, .35); z-index: 80; }
+    .intro-dialog::backdrop { background: rgba(16, 24, 40, .6); }
+    .intro-inner { padding: 24px 28px; font-size: 18px; line-height: 1.7; }
+    .intro-inner h2 { margin: 0 0 12px; font-size: 22px; }
+    .intro-answer { margin: 0 0 16px; padding: 12px 16px; background: #f1f5f9; border-left: 6px solid var(--purple, #7c3aed); border-radius: 8px; white-space: pre-wrap; }
+    .intro-summary { font-weight: 700; margin: 0 0 12px; }
+    .intro-terms { margin: 0 0 12px; display: grid; gap: 10px; }
+    .intro-terms div { background: #faf7ff; border: 1px solid #e6defa; border-radius: 10px; padding: 10px 14px; }
+    .intro-terms dt { font-weight: 800; color: #4c2c9b; }
+    .intro-terms dt .unsure { font-size: 13px; font-weight: 700; color: #b45309; background: #fff4e5; border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+    .intro-terms dd { margin: 2px 0 0; }
+    .intro-line { margin: 6px 0; }
+    .intro-warn { font-size: 14px; color: #64748b; margin: 14px 0 0; }
+    .intro-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .focus-card .intro-btn { display: block; margin-top: 10px; font-size: 13px; }
+    .note-box { margin: 0 0 14px; }
+    .note-box label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+    .note-box .hint-inline { font-weight: 400; color: var(--ink-2, #64748b); font-size: 13px; }
+    .note-box textarea { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line, #d9dfe8); border-radius: 8px; resize: vertical; }
     .label-dialog { border: none; border-radius: var(--radius); padding: 0; width: min(440px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgba(16, 24, 40, .3); }
     .label-dialog::backdrop { background: rgba(16, 24, 40, .45); }
     .label-dialog form { padding: 20px 22px; }
@@ -611,6 +630,12 @@
             類別名稱會投影給全班看，建議使用中性的描述，例如「以速度來解釋」，避免「錯誤觀念」這類字眼。
           </p>
 
+          <div class="note-box">
+            <label for="classifyNote">🗒 給 AI 的分類指示 <span class="hint-inline">（可不填；AI 建議類別、分類時都會照著做）</span></label>
+            <textarea id="classifyNote" maxlength="500" rows="3" placeholder="例如：依學生用到的科學概念分類；提到動漫或遊戲的另外放一類；同一個概念說得完整和不完整的分開" oninput="noteChanged()"></textarea>
+            <div id="noteMessage" class="message"></div>
+          </div>
+
           <div id="categoryEditor"></div>
 
           <div class="button-row">
@@ -673,6 +698,19 @@
     </div>
   </div>
 </div>
+
+<dialog class="intro-dialog" id="introDialog" aria-labelledby="introTitle">
+  <div class="intro-inner">
+    <h2 id="introTitle">🤖 AI 介紹這份回答</h2>
+    <blockquote class="intro-answer" id="introAnswer"></blockquote>
+    <div id="introBody" role="status" aria-live="polite"></div>
+    <p class="intro-warn">AI 對新的作品、網路用語可能不熟或說錯；標示「不確定」的地方，請直接請學生介紹。</p>
+    <div class="intro-actions">
+      <button type="button" class="ghost" id="introRefresh">🔄 重新產生</button>
+      <button type="button" onclick="$('introDialog').close()">關閉</button>
+    </div>
+  </div>
+</dialog>
 
 <dialog class="label-dialog" id="labelDialog" aria-labelledby="labelTitle">
   <form method="dialog" onsubmit="return false">
@@ -884,6 +922,11 @@
 
         state.signature = signature;
         state.board = board;
+
+        // 老師正在打字時不要蓋掉
+        if (document.activeElement !== $('classifyNote') && !noteState.timer) {
+          $('classifyNote').value = (board.question && board.question.classifyInstruction) || '';
+        }
 
         renderAll();
       })
@@ -1304,6 +1347,7 @@
           ${showNames ? `<div class="card-meta"><span class="student">${escapeHtml(a.name)}（${escapeHtml(a.studentId)}）</span></div>` : ''}
           <div class="card-controls teacher-only">
             <button type="button" class="mini ghost" onclick="openLabels('${a.answerId}')">🏷 標籤</button>
+            <button type="button" class="mini ghost" title="學生提到不熟悉的作品、人物或用語時，請 AI 白話介紹" onclick="introduce('${a.answerId}')">🤖 AI 介紹</button>
           </div>
         </div>
       `;
@@ -1360,6 +1404,7 @@
           <select aria-label="移動到類別" onchange="moveAnswer('${a.answerId}', this.value)">${options}</select>
           ${canConfirm ? `<button type="button" class="mini green" title="確認這個分類" onclick="moveAnswer('${a.answerId}', '${a.categoryId}')">✓</button>` : ''}
           ${state.board.categories.length > 1 ? `<button type="button" class="mini ghost" title="這份回答同時屬於好幾類時用" onclick="openLabels('${a.answerId}')">🏷 標籤</button>` : ''}
+          <button type="button" class="mini ghost" title="學生提到不熟悉的作品、人物或用語時，請 AI 白話介紹" onclick="introduce('${a.answerId}')">🤖 AI 介紹</button>
         </div>
       </div>
     `;
@@ -2006,7 +2051,7 @@
               ? column.answers.concat(column.also).map(function(a) {
                   const rep = a.answerId === column.representativeAnswerId;
                   return `
-                    <div class="focus-card ${rep ? 'representative' : ''}">${rep ? '<div class="rep-label">⭐ 代表回答</div>' : ''}${escapeHtml(a.answer)}${showNames ? `<span class="student">— ${escapeHtml(a.name)}</span>` : ''}</div>
+                    <div class="focus-card ${rep ? 'representative' : ''}">${rep ? '<div class="rep-label">⭐ 代表回答</div>' : ''}${escapeHtml(a.answer)}${showNames ? `<span class="student">— ${escapeHtml(a.name)}</span>` : ''}<button type="button" class="mini ghost intro-btn" onclick="event.stopPropagation(); introduce('${a.answerId}')">🤖 AI 介紹</button></div>
                   `;
                 }).join('')
               : '<p>這一類目前沒有回答。</p>'
@@ -2413,6 +2458,107 @@
 
   const wheel = { rotation: 0, pool: [], drawn: {}, history: [], spinning: false, questionId: '' };
 
+
+  /* ==================================================
+     AI 介紹學生的回答
+  ================================================== */
+
+  function introduce(answerId, refresh) {
+
+    const a = state.board && state.board.answers.filter(function(x) { return x.answerId === answerId; })[0];
+    const dialog = $('introDialog');
+
+    $('introAnswer').textContent = a ? a.answer : '';
+    $('introBody').innerHTML = '<p>' + (refresh ? '重新產生中……' : 'AI 正在讀這份回答……') + '</p>';
+    $('introRefresh').onclick = function() { introduce(answerId, true); };
+    $('introRefresh').disabled = true;
+
+    if (!dialog.open) dialog.showModal();
+
+    google.script.run
+      .withSuccessHandler(function(r) {
+
+        const terms = r.terms || [];
+
+        $('introBody').innerHTML =
+          (r.summary ? '<p class="intro-summary">' + escapeHtml(r.summary) + '</p>' : '') +
+          (terms.length ? '<dl class="intro-terms">' + terms.map(function(t) {
+            return '<div><dt>' + escapeHtml(t.term) + (t.sure ? '' : '<span class="unsure">AI 不確定</span>') + '</dt><dd>' + escapeHtml(t.explain) + '</dd></div>';
+          }).join('') + '</dl>' : '<p class="intro-line">（AI 沒有找到需要特別介紹的名詞）</p>') +
+          (r.link ? '<p class="intro-line">🔗 <b>和題目的關聯：</b>' + escapeHtml(r.link) + '</p>' : '') +
+          (r.ask ? '<p class="intro-line">💬 <b>可以問這位同學：</b>' + escapeHtml(r.ask) + '</p>' : '');
+
+        $('introRefresh').disabled = false;
+      })
+      .withFailureHandler(function(error) {
+        $('introBody').innerHTML = '<p class="error-message">' + escapeHtml(error.message) + '</p>';
+        $('introRefresh').disabled = false;
+      })
+      .introduceAnswer(answerId, !!refresh);
+  }
+
+
+  /* ==================================================
+     給 AI 的分類指示：打字後自動存；按 AI 按鈕前先存好
+  ================================================== */
+
+  const noteState = { timer: 0, saving: null };
+
+  function noteChanged() {
+    clearTimeout(noteState.timer);
+    $('noteMessage').textContent = '';
+    noteState.timer = setTimeout(saveNote, 1000);
+  }
+
+
+  function saveNote() {
+
+    clearTimeout(noteState.timer);
+    noteState.timer = 0;
+
+    const questionId = state.questionId;
+    const text = $('classifyNote').value;
+
+    noteState.saving = new Promise(function(resolve) {
+      google.script.run
+        .withSuccessHandler(function(r) {
+          if (state.board && state.board.question) state.board.question.classifyInstruction = r.classifyInstruction;
+          $('noteMessage').textContent = r.classifyInstruction ? '已儲存，AI 建議類別、分類時會照著做' : '已清除分類指示';
+          noteState.saving = null;
+          resolve();
+        })
+        .withFailureHandler(function(error) {
+          $('noteMessage').textContent = '儲存失敗：' + error.message;
+          noteState.saving = null;
+          resolve();
+        })
+        .setClassifyInstruction(questionId, text);
+    });
+
+    return noteState.saving;
+  }
+
+
+  function flushNote() {
+    if (noteState.timer) return saveNote();
+    return noteState.saving || Promise.resolve();
+  }
+
+
+  // AI 相關按鈕：先把還沒存的分類指示存好再呼叫
+  function withNote(fn) {
+    return function() {
+      const args = arguments;
+      return flushNote().then(function() { return fn.apply(null, args); });
+    };
+  }
+
+  suggestCategories = withNote(suggestCategories);
+  suggestFromObjective = withNote(suggestFromObjective);
+  classifyUnclassified = withNote(classifyUnclassified);
+  reclassifyUnconfirmed = withNote(reclassifyUnconfirmed);
+  runAutoNow = withNote(runAutoNow);
+
   function openLessonMaker() {
     if (state.questionId) location.href = 'lesson.html?questionId=' + encodeURIComponent(state.questionId);
   }
@@ -2555,6 +2701,7 @@
       ($('wheelShowName').checked ? '<div class="wr-name">— ' + escapeHtml(a.name) + '</div>' : '') +
       (ids.length ? labelChips(ids) : '') +
       '<div class="wr-actions"><button type="button" onclick="spinWheel()">🎡 再轉一次</button>' +
+      '<button type="button" class="ghost" onclick="introduce(\'' + a.answerId + '\')">🤖 AI 介紹這份回答</button>' +
       (ids.length ? '<button type="button" class="ghost" onclick="closeWheel(); openFocus(\'' + ids[0] + '\')">🔍 聚焦這一類</button>' : '') + '</div>';
     box.hidden = false;
 
@@ -2569,6 +2716,9 @@
 
 
   function handleKeydown(event) {
+
+    // 介紹視窗、標籤視窗開著時，Esc 只關視窗
+    if (document.querySelector('dialog[open]')) return;
 
     const tag = document.activeElement ? document.activeElement.tagName : '';
     const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
