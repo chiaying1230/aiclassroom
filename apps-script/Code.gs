@@ -1378,6 +1378,18 @@ function getTeacherApiHandlers_() {
     unignoreRosterSubmitters: unignoreRosterSubmitters,
     exportResearchRecords: exportResearchRecords,
 
+    // 教學亮點投影片
+    getLessonData: getLessonData,
+    analyzeLessonQuestion: analyzeLessonQuestion,
+    listLessons: listLessons,
+    getLesson: getLesson,
+    saveLesson: saveLesson,
+    deleteLesson: deleteLesson,
+    readSourceDeck: readSourceDeck,
+    getSourceSlideThumbnails: getSourceSlideThumbnails,
+    matchLessonToSourceDeck: matchLessonToSourceDeck,
+    exportLessonToSlides: exportLessonToSlides,
+
     // 課程
     getMyCourses: getMyCourses,
     createCourse: createCourse,
@@ -1516,6 +1528,7 @@ function setupSystem() {
   ensureSheet_(ss, EVENT_SHEET, EVENT_HEADERS, '#f3ecdf', false);
   ensureSheet_(ss, ROSTER_SHEET, ROSTER_HEADERS, '#e6f0e1', false);
   ensureSheet_(ss, ENROLL_SHEET, ENROLL_HEADERS, '#e3eefc', false);
+  ensureSheet_(ss, LESSON_SHEET, LESSON_HEADERS, '#efe6fb', false);
 
   // 即時回饋與自動分類的背景工作
   const trigger = installAutoTrigger_();
@@ -7420,4 +7433,888 @@ function removeCourseStudent(courseId, studentId, name) {
     });
     return { success: true, removed: count };
   });
+}
+
+
+/* =====================================================
+   教學亮點投影片
+   把學生回答整理成上課用的投影片：系統先找出全班答對、答錯、
+   獨特想法等候選，老師勾選後排成投影片，可在網站投影、
+   匯出成 Google 簡報，也可以連回老師原本的 Google 簡報。
+   投影片上不放學生姓名（完全匿名）。
+===================================================== */
+
+const LESSON_SHEET = '教學簡報';
+const LESSON_DATA_COLS = 8;
+const LESSON_HEADERS = ['簡報ID', '課程ID', '標題', '題目IDs', '建立者', '建立時間', '更新時間', 'Google簡報ID']
+  .concat(Array.apply(null, Array(LESSON_DATA_COLS)).map(function(x, i) { return '資料' + (i + 1); }));
+const LCOL = { ID: 1, COURSE: 2, TITLE: 3, QUESTIONS: 4, OWNER: 5, CREATED: 6, UPDATED: 7, EXPORT: 8, DATA: 9 };
+const LESSON_CHUNK = 45000;
+const LESSON_MAX_QUESTIONS = 10;
+const LESSON_MAX_SLIDES = 80;
+const LESSON_SLIDE_KINDS = { cover: 1, data: 1, right: 1, wrong: 1, unique: 1, cross: 1, model: 1, contrast: 1, source: 1, text: 1 };
+const LESSON_EXPORT_FOLDER = 'AI課堂教學投影片';
+
+
+function getLessonSheet_() {
+  const ss = getSpreadsheet_();
+  return ss.getSheetByName(LESSON_SHEET) || ensureSheet_(ss, LESSON_SHEET, LESSON_HEADERS, '#efe6fb', false);
+}
+
+
+/*
+ * 一題的作答統計（不含姓名、學號）。
+ * 選擇題類：每個選項、空格、配對的人數；開放題：分類與每份回答屬於哪些類別。
+ */
+function getLessonData(questionId) {
+
+  const question = requireQuestion_(cleanText_(questionId));
+  const points = Number(question.points) || 0;
+  const values = getAnswerSheet_().getDataRange().getValues();
+  const answers = [];
+
+  for (let i = 1; i < values.length; i++) {
+
+    const row = values[i];
+
+    if (cleanText_(row[ACOL.QUESTION_ID - 1]) !== question.id || !cleanText_(row[ACOL.ANSWER - 1])) continue;
+
+    const rawScore = row[ACOL.TEACHER_SCORE - 1];
+    const score = rawScore === '' || rawScore === null || isNaN(Number(rawScore)) ? null : Number(rawScore);
+    const saved = parseResponse_(row[ACOL.RESPONSE - 1]) || {};
+
+    answers.push({
+      answerId: cleanText_(row[ACOL.ID - 1]),
+      answer: cleanText_(row[ACOL.ANSWER - 1]),
+      ratio: points > 0 && score !== null ? Math.max(0, Math.min(1, score / points)) : null,
+      response: saved.response || null,
+      result: saved.result || null
+    });
+  }
+
+  const data = {
+    question: {
+      id: question.id,
+      title: question.title,
+      content: question.content,
+      type: question.type,
+      typeLabel: QUESTION_TYPES[question.type] || '',
+      points: points,
+      objective: question.objective,
+      images: question.images
+    },
+    total: answers.length
+  };
+
+  if (isAutoGraded_(question)) {
+    data.auto = lessonAutoStats_(question, answers);
+    return data;
+  }
+
+  const board = getDiscussionBoard(question.id);
+  const ratioOf = {};
+
+  answers.forEach(function(a) { ratioOf[a.answerId] = a.ratio; });
+
+  data.categories = board.categories.map(function(c) {
+    return { id: c.id, name: c.name, description: c.description };
+  });
+  data.answers = board.answers.map(function(a) {
+    return {
+      answerId: a.answerId,
+      answer: truncate_(a.answer, 600),
+      categoryId: a.categoryId,
+      extraCategoryIds: a.extraCategoryIds,
+      ratio: ratioOf[a.answerId] === undefined ? null : ratioOf[a.answerId]
+    };
+  });
+
+  return data;
+}
+
+
+function lessonAutoStats_(question, answers) {
+
+  const t = question.typeSettings || {};
+  const graded = answers.filter(function(a) { return a.result; });
+  const stats = {
+    correctAnswer: correctAnswerText_(question),
+    answered: graded.length,
+    fullyCorrect: graded.filter(function(a) { return a.result.ratio === 1; }).length,
+    options: null,
+    items: null
+  };
+
+  const topWrong = function(map) {
+    return Object.keys(map)
+      .map(function(k) { return { text: k, count: map[k] }; })
+      .sort(function(a, b) { return b.count - a.count; })
+      .slice(0, 3);
+  };
+
+  if (question.type === 'single' || question.type === 'multiple') {
+
+    stats.options = (t.options || []).map(function(o, i) {
+      return { key: 'opt:' + i, text: OPTION_LETTERS.charAt(i) + '. ' + o.text, correct: (t.correct || []).indexOf(i) >= 0, count: 0 };
+    });
+
+    graded.forEach(function(a) {
+      ((a.response && a.response.choices) || []).forEach(function(i) {
+        if (stats.options[i]) stats.options[i].count++;
+      });
+    });
+
+  } else if (question.type === 'truefalse') {
+
+    stats.options = [
+      { key: 'opt:0', text: '○（對）', correct: t.correct === true, count: 0 },
+      { key: 'opt:1', text: '×（錯）', correct: t.correct === false, count: 0 }
+    ];
+
+    graded.forEach(function(a) {
+      const v = a.response ? a.response.value : null;
+      if (v === true) stats.options[0].count++;
+      if (v === false) stats.options[1].count++;
+    });
+
+  } else if (question.type === 'fill' || question.type === 'matching') {
+
+    const list = question.type === 'fill' ? (t.blanks || []) : (t.pairs || []);
+
+    stats.items = list.map(function(b, i) {
+      return {
+        key: 'item:' + i,
+        label: question.type === 'fill' ? '第 ' + (i + 1) + ' 格' : b.left,
+        correctText: question.type === 'fill' ? b.answers.join(' 或 ') : b.right,
+        right: 0,
+        total: 0,
+        wrongMap: {}
+      };
+    });
+
+    graded.forEach(function(a) {
+
+      const items = (a.result && a.result.items) || [];
+
+      stats.items.forEach(function(item, i) {
+
+        item.total++;
+
+        if (items[i] === true) {
+          item.right++;
+          return;
+        }
+
+        let given;
+
+        if (question.type === 'fill') {
+          given = cleanText_(((a.response && a.response.blanks) || [])[i]) || '（空白）';
+        } else {
+          const picked = ((a.response && a.response.matches) || [])[i];
+          given = picked >= 0 && list[picked] ? list[picked].right : '（沒有配對）';
+        }
+
+        item.wrongMap[given] = (item.wrongMap[given] || 0) + 1;
+      });
+    });
+
+    stats.items.forEach(function(item) {
+      item.wrong = topWrong(item.wrongMap);
+      delete item.wrongMap;
+    });
+  }
+
+  return stats;
+}
+
+
+/*
+ * AI 幫忙判斷：開放題的每個類別是否符合學習目標、可能是迷思，
+ * 挑出提到特別概念的回答；選擇題類則推測常見錯誤的可能原因。
+ * 每按一次只呼叫 AI 一次，結果由網頁存在教學簡報裡，不會重複呼叫。
+ */
+function analyzeLessonQuestion(questionId) {
+
+  const data = getLessonData(questionId);
+
+  if (!data.total) {
+    throw new Error('這題還沒有人作答');
+  }
+
+  if (!data.auto && !data.categories.length) {
+    throw new Error('這題還沒有分類。請先到「課堂討論」建立類別並分類，再回來分析。');
+  }
+
+  const question = findQuestion_(data.question.id);
+  const result = lessonHighlightsWithAI_(question, data);
+
+  result.analyzedAt = formatDate_(new Date());
+
+  return result;
+}
+
+
+/* ---------- 儲存、讀取 ---------- */
+
+function lessonFromRow_(row, rowNumber) {
+
+  let raw = '';
+
+  for (let i = 0; i < LESSON_DATA_COLS; i++) {
+    // 每一段前面有一個「~」，避免被試算表當成公式
+    const piece = String(row[LCOL.DATA - 1 + i] == null ? '' : row[LCOL.DATA - 1 + i]);
+    raw += piece.charAt(0) === '~' ? piece.substring(1) : piece;
+  }
+
+  const data = parseJson_(raw, {}) || {};
+
+  return {
+    rowNumber: rowNumber,
+    id: cleanText_(row[LCOL.ID - 1]),
+    courseId: cleanText_(row[LCOL.COURSE - 1]),
+    title: cleanText_(row[LCOL.TITLE - 1]),
+    questionIds: parseJson_(row[LCOL.QUESTIONS - 1], []),
+    owner: cleanText_(row[LCOL.OWNER - 1]),
+    createdAt: formatDate_(row[LCOL.CREATED - 1]),
+    updatedAt: formatDate_(row[LCOL.UPDATED - 1]),
+    exportId: cleanText_(row[LCOL.EXPORT - 1]),
+    slides: Array.isArray(data.slides) ? data.slides : [],
+    analysis: data.analysis && typeof data.analysis === 'object' ? data.analysis : {},
+    source: data.source && typeof data.source === 'object' ? data.source : null,
+    settings: data.settings && typeof data.settings === 'object' ? data.settings : {}
+  };
+}
+
+
+function findLessonRow_(lessonId) {
+
+  const sheet = getLessonSheet_();
+  const values = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < values.length; i++) {
+    if (cleanText_(values[i][LCOL.ID - 1]) === lessonId) {
+      return lessonFromRow_(values[i], i + 1);
+    }
+  }
+
+  return null;
+}
+
+
+function requireLesson_(lessonId) {
+
+  const lesson = findLessonRow_(cleanText_(lessonId));
+
+  if (!lesson) {
+    throw new Error('找不到這份教學投影片，可能已經被刪除');
+  }
+
+  requireCourse_(lesson.courseId);
+
+  return lesson;
+}
+
+
+function publicLesson_(lesson) {
+  return {
+    id: lesson.id,
+    courseId: lesson.courseId,
+    title: lesson.title,
+    questionIds: lesson.questionIds,
+    createdAt: lesson.createdAt,
+    updatedAt: lesson.updatedAt,
+    exportId: lesson.exportId,
+    exportUrl: lesson.exportId ? 'https://docs.google.com/presentation/d/' + lesson.exportId + '/edit' : '',
+    slides: lesson.slides,
+    analysis: lesson.analysis,
+    source: lesson.source,
+    settings: lesson.settings
+  };
+}
+
+
+function listLessons(courseId) {
+
+  const course = requireCourse_(cleanText_(courseId));
+  const values = getLessonSheet_().getDataRange().getValues();
+  const list = [];
+
+  for (let i = 1; i < values.length; i++) {
+
+    if (cleanText_(values[i][LCOL.COURSE - 1]) !== course.id) continue;
+
+    const lesson = lessonFromRow_(values[i], i + 1);
+
+    list.push({
+      id: lesson.id,
+      title: lesson.title,
+      questionIds: lesson.questionIds,
+      slideCount: lesson.slides.length,
+      updatedAt: lesson.updatedAt,
+      updatedTime: toTime_(values[i][LCOL.UPDATED - 1]),
+      exportUrl: lesson.exportId ? 'https://docs.google.com/presentation/d/' + lesson.exportId + '/edit' : ''
+    });
+  }
+
+  list.sort(function(a, b) { return b.updatedTime - a.updatedTime; });
+
+  return list;
+}
+
+
+function getLesson(lessonId) {
+  return publicLesson_(requireLesson_(lessonId));
+}
+
+
+function cleanLessonText_(value, max) {
+  return String(value == null ? '' : value).replace(/\r\n?/g, '\n').trim().substring(0, max);
+}
+
+
+function cleanLessonList_(list, count, max) {
+  return (Array.isArray(list) ? list : [])
+    .map(function(v) { return cleanLessonText_(v, max); })
+    .filter(Boolean)
+    .slice(0, count);
+}
+
+
+function cleanLessonSlides_(slides) {
+
+  if (!Array.isArray(slides)) return [];
+
+  if (slides.length > LESSON_MAX_SLIDES) {
+    throw new Error('投影片最多 ' + LESSON_MAX_SLIDES + ' 張');
+  }
+
+  return slides.map(function(s, i) {
+
+    s = s || {};
+
+    const out = {
+      id: cleanText_(s.id).substring(0, 60) || 'S' + i + '_' + Date.now(),
+      kind: LESSON_SLIDE_KINDS[s.kind] ? s.kind : 'text',
+      tag: cleanLessonText_(s.tag, 30),
+      title: cleanLessonText_(s.title, 160),
+      subtitle: cleanLessonText_(s.subtitle, 300),
+      lines: cleanLessonList_(s.lines, 8, 300),
+      quotes: cleanLessonList_(s.quotes, 6, 400),
+      ask: cleanLessonText_(s.ask, 300),
+      note: cleanLessonText_(s.note, 2000),
+      questionId: cleanText_(s.questionId).substring(0, 80),
+      candidateKey: cleanText_(s.candidateKey).substring(0, 120),
+      // 「回到原本投影片」接在哪一張亮點後面
+      linkedTo: cleanText_(s.linkedTo).substring(0, 60)
+    };
+
+    if (s.chart && Array.isArray(s.chart.items)) {
+      out.chart = {
+        unit: String(s.chart.unit == null ? '' : s.chart.unit).replace(/[\r\n]/g, '').substring(0, 10),
+        items: s.chart.items.slice(0, 12).map(function(item) {
+          item = item || {};
+          return {
+            label: cleanLessonText_(item.label, 80),
+            value: Math.max(0, Number(item.value) || 0),
+            mark: item.mark === 'right' || item.mark === 'wrong' ? item.mark : ''
+          };
+        })
+      };
+    }
+
+    ['left', 'right'].forEach(function(side) {
+      if (s[side] && typeof s[side] === 'object') {
+        out[side] = { title: cleanLessonText_(s[side].title, 60), quotes: cleanLessonList_(s[side].quotes, 4, 300) };
+      }
+    });
+
+    if (s.source && typeof s.source === 'object' && /^[\w-]{10,}$/.test(cleanText_(s.source.deckId))) {
+      out.source = {
+        deckId: cleanText_(s.source.deckId),
+        pageId: cleanText_(s.source.pageId).substring(0, 100),
+        index: Number(s.source.index) || 0,
+        title: cleanLessonText_(s.source.title, 160)
+      };
+    }
+
+    return out;
+  });
+}
+
+
+function saveLesson(input) {
+
+  input = input || {};
+
+  const course = requireCourse_(cleanText_(input.courseId));
+  const title = cleanLessonText_(input.title, 100) || '教學投影片';
+
+  const questionIds = (Array.isArray(input.questionIds) ? input.questionIds : [])
+    .map(cleanText_)
+    .filter(function(id, i, all) { return id && all.indexOf(id) === i; });
+
+  if (questionIds.length > LESSON_MAX_QUESTIONS) {
+    throw new Error('一份教學投影片最多放 ' + LESSON_MAX_QUESTIONS + ' 題');
+  }
+
+  questionIds.forEach(function(id) {
+    const q = findQuestion_(id);
+    if (!q || q.courseId !== course.id) throw new Error('有題目不屬於這門課程');
+  });
+
+  let source = null;
+
+  if (input.source && /^[\w-]{10,}$/.test(cleanText_(input.source.id))) {
+    source = {
+      id: cleanText_(input.source.id),
+      title: cleanLessonText_(input.source.title, 200),
+      url: 'https://docs.google.com/presentation/d/' + cleanText_(input.source.id) + '/edit'
+    };
+  }
+
+  const payload = JSON.stringify({
+    slides: cleanLessonSlides_(input.slides),
+    analysis: input.analysis && typeof input.analysis === 'object' ? input.analysis : {},
+    source: source,
+    settings: {
+      shareEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanText_(input.settings && input.settings.shareEmail))
+        ? cleanText_(input.settings.shareEmail).substring(0, 200)
+        : ''
+    }
+  });
+
+  if (payload.length > LESSON_CHUNK * LESSON_DATA_COLS) {
+    throw new Error('投影片內容太多，請刪掉一些投影片或縮短文字');
+  }
+
+  const chunks = [];
+
+  for (let i = 0; i < LESSON_DATA_COLS; i++) {
+    const piece = payload.substring(i * LESSON_CHUNK, (i + 1) * LESSON_CHUNK);
+    chunks.push(piece ? '~' + piece : '');
+  }
+
+  const teacher = currentTeacher_();
+  const now = new Date();
+
+  return withLock_(function() {
+
+    const sheet = getLessonSheet_();
+    let lessonId = cleanText_(input.id);
+    let rowNumber = 0;
+
+    if (lessonId) {
+
+      const existing = findLessonRow_(lessonId);
+
+      if (!existing) throw new Error('找不到這份教學投影片，可能已經被刪除');
+      if (existing.courseId !== course.id) throw new Error('不能把教學投影片移到別的課程');
+
+      rowNumber = existing.rowNumber;
+
+    } else {
+
+      lessonId = 'L_' + now.getTime() + '_' + Math.floor(Math.random() * 100000);
+      rowNumber = appendRows_(sheet, [[lessonId, course.id, '', '', teacher.account || '', now, now, '']], LESSON_HEADERS.length);
+    }
+
+    ensureColumns_(sheet, LESSON_HEADERS);
+
+    sheet.getRange(rowNumber, LCOL.TITLE, 1, 2).setNumberFormat('@').setValues([[title, JSON.stringify(questionIds)]]);
+    sheet.getRange(rowNumber, LCOL.UPDATED).setValue(now);
+    sheet.getRange(rowNumber, LCOL.DATA, 1, LESSON_DATA_COLS).setNumberFormat('@').setValues([chunks]);
+
+    return { id: lessonId, updatedAt: formatDate_(now) };
+  });
+}
+
+
+function deleteLesson(lessonId) {
+
+  const lesson = requireLesson_(lessonId);
+
+  withLock_(function() {
+    deleteRowsWhere_(getLessonSheet_(), function(row) { return cleanText_(row[LCOL.ID - 1]) === lesson.id; });
+  });
+
+  return { deleted: true };
+}
+
+
+/* ---------- 老師原本的 Google 簡報 ---------- */
+
+function presentationIdFrom_(value) {
+
+  const text = cleanText_(value);
+  const m = text.match(/\/presentation\/d\/([\w-]{20,})/) || text.match(/^([\w-]{20,})$/);
+
+  return m ? m[1] : '';
+}
+
+
+function scriptOwnerEmail_() {
+  try {
+    return Session.getEffectiveUser().getEmail() || '部署網站的 Google 帳號';
+  } catch (error) {
+    return '部署網站的 Google 帳號';
+  }
+}
+
+
+function openPresentation_(deckId) {
+  try {
+    return SlidesApp.openById(deckId);
+  } catch (error) {
+    throw new Error('打不開這份 Google 簡報。請確認網址正確，並把簡報分享給「' + scriptOwnerEmail_() + '」（檢視者就可以）。');
+  }
+}
+
+
+function slideTexts_(slide) {
+
+  let title = '';
+  const texts = [];
+
+  slide.getShapes().forEach(function(shape) {
+
+    let text = '';
+
+    try { text = shape.getText().asString().replace(/\s+/g, ' ').trim(); } catch (error) { return; }
+
+    if (!text) return;
+
+    let type = '';
+
+    try { type = String(shape.getPlaceholderType()); } catch (error) { /* 不是版面配置的文字框 */ }
+
+    if (!title && (type === 'TITLE' || type === 'CENTERED_TITLE')) {
+      title = text;
+    } else {
+      texts.push(text);
+    }
+  });
+
+  if (!title && texts.length) title = texts.shift();
+
+  return { title: title.substring(0, 120), text: texts.join(' ').substring(0, 300) };
+}
+
+
+function readSourceDeck(urlOrId) {
+
+  currentTeacher_();
+
+  const deckId = presentationIdFrom_(urlOrId);
+
+  if (!deckId) {
+    throw new Error('請貼上 Google 簡報的網址（docs.google.com/presentation/d/…）');
+  }
+
+  const deck = openPresentation_(deckId);
+
+  return {
+    id: deckId,
+    title: deck.getName(),
+    url: 'https://docs.google.com/presentation/d/' + deckId + '/edit',
+    slides: deck.getSlides().slice(0, 150).map(function(slide, i) {
+      const t = slideTexts_(slide);
+      return { index: i + 1, pageId: slide.getObjectId(), title: t.title || '（第 ' + (i + 1) + ' 張）', text: t.text };
+    })
+  };
+}
+
+
+/*
+ * 投影片縮圖：用 Slides API 取得暫時的圖片網址（大約半小時內有效）。
+ * 讀不到時回傳空的，網頁會只顯示標題。
+ */
+function getSourceSlideThumbnails(deckId, pageIds) {
+
+  currentTeacher_();
+
+  deckId = presentationIdFrom_(deckId);
+
+  if (!deckId) return {};
+
+  const ids = (Array.isArray(pageIds) ? pageIds : [])
+    .map(cleanText_)
+    .filter(function(id) { return /^[\w-]{1,100}$/.test(id); })
+    .slice(0, 40);
+
+  if (!ids.length) return {};
+
+  const token = ScriptApp.getOAuthToken();
+  const out = {};
+
+  try {
+
+    const responses = UrlFetchApp.fetchAll(ids.map(function(id) {
+      return {
+        url: 'https://slides.googleapis.com/v1/presentations/' + deckId + '/pages/' + encodeURIComponent(id) +
+          '/thumbnail?thumbnailProperties.thumbnailSize=MEDIUM',
+        headers: { Authorization: 'Bearer ' + token },
+        muteHttpExceptions: true
+      };
+    }));
+
+    responses.forEach(function(res, i) {
+      if (res.getResponseCode() !== 200) return;
+      const body = parseJson_(res.getContentText(), {}) || {};
+      if (/^https:\/\//.test(body.contentUrl || '')) out[ids[i]] = body.contentUrl;
+    });
+
+  } catch (error) {
+    // 沒有縮圖也能用
+  }
+
+  return out;
+}
+
+
+/*
+ * AI 建議：每張亮點投影片對應原本簡報的哪一張。
+ */
+function matchLessonToSourceDeck(deckId, highlights) {
+
+  const deck = readSourceDeck(deckId);
+
+  const list = (Array.isArray(highlights) ? highlights : []).slice(0, 30).map(function(h) {
+    h = h || {};
+    return { key: cleanText_(h.key).substring(0, 80), text: truncate_(h.text, 300) };
+  }).filter(function(h) { return h.key && h.text; });
+
+  if (!list.length) {
+    throw new Error('還沒有可以對應的投影片');
+  }
+
+  if (!deck.slides.length) {
+    throw new Error('原本的簡報沒有投影片');
+  }
+
+  return { deck: { id: deck.id, title: deck.title }, matches: matchSlidesWithAI_(deck.slides, list) };
+}
+
+
+/* ---------- 匯出成 Google 簡報 ---------- */
+
+const LESSON_COLORS = {
+  ink: '#1f2937', muted: '#64748b', blue: '#2563eb', soft: '#f1f5f9',
+  right: '#16a34a', wrong: '#dc2626', ask: '#fff7d6', bar: '#94a3b8'
+};
+
+const LESSON_KIND_COLORS = {
+  cover: '#2563eb', data: '#2563eb', right: '#16a34a', wrong: '#dc2626', unique: '#ca8a04',
+  cross: '#7c3aed', model: '#0891b2', contrast: '#ea580c', source: '#475569', text: '#475569'
+};
+
+
+function lessonBox_(slide, text, x, y, w, h, opt) {
+
+  opt = opt || {};
+
+  const box = slide.insertTextBox(text || ' ', x, y, w, h);
+  const style = box.getText().getTextStyle();
+
+  style.setFontSize(opt.size || 16).setForegroundColor(opt.color || LESSON_COLORS.ink);
+
+  if (opt.bold) style.setBold(true);
+
+  if (opt.fill) box.getFill().setSolidFill(opt.fill);
+
+  if (opt.align) {
+    box.getText().getParagraphStyle().setParagraphAlignment(SlidesApp.ParagraphAlignment[opt.align]);
+  }
+
+  if (opt.middle) box.setContentAlignment(SlidesApp.ContentAlignment.MIDDLE);
+
+  return box;
+}
+
+
+function lessonRect_(slide, x, y, w, h, color) {
+  const rect = slide.insertShape(SlidesApp.ShapeType.RECTANGLE, x, y, w, h);
+  rect.getFill().setSolidFill(color);
+  rect.getBorder().setTransparent();
+  return rect;
+}
+
+
+// 字太多時把字縮小
+function lessonFontSize_(text, base, minimum) {
+  const n = String(text || '').length;
+  return Math.max(minimum, n > 160 ? base - 6 : n > 90 ? base - 4 : n > 50 ? base - 2 : base);
+}
+
+
+function drawLessonSlide_(slide, s, W, H) {
+
+  const accent = LESSON_KIND_COLORS[s.kind] || LESSON_COLORS.blue;
+  const left = 40;
+  const width = W - 80;
+
+  lessonRect_(slide, 0, 0, 12, H, accent);
+
+  if (s.kind === 'cover') {
+    lessonBox_(slide, s.title, left, H * 0.28, width, 90, { size: lessonFontSize_(s.title, 36, 24), bold: true });
+    if (s.subtitle) lessonBox_(slide, s.subtitle, left, H * 0.28 + 96, width, 50, { size: 18, color: LESSON_COLORS.muted });
+    if (s.lines.length) lessonBox_(slide, s.lines.join('\n'), left, H * 0.28 + 150, width, 80, { size: 16, color: LESSON_COLORS.muted });
+    return;
+  }
+
+  let y = 22;
+
+  if (s.tag) {
+    lessonBox_(slide, s.tag, left, y, 260, 26, { size: 13, bold: true, color: accent });
+    y += 28;
+  }
+
+  lessonBox_(slide, s.title, left, y, width, 52, { size: lessonFontSize_(s.title, 26, 18), bold: true });
+  y += 60;
+
+  const bottom = s.ask ? H - 78 : H - 24;
+
+  if (s.subtitle) {
+    lessonBox_(slide, s.subtitle, left, y, width, 30, { size: 14, color: LESSON_COLORS.muted });
+    y += 34;
+  }
+
+  if (s.chart && s.chart.items.length) {
+
+    const items = s.chart.items;
+    const max = Math.max.apply(null, items.map(function(i) { return i.value; }).concat([1]));
+    const rowH = Math.min(36, (bottom - y) / items.length);
+    const labelW = 220;
+    const barW = width - labelW - 70;
+
+    items.forEach(function(item, i) {
+      const top = y + i * rowH;
+      const color = item.mark === 'right' ? LESSON_COLORS.right : item.mark === 'wrong' ? LESSON_COLORS.wrong : LESSON_COLORS.bar;
+      lessonBox_(slide, item.label, left, top, labelW, rowH - 4, { size: 13, middle: true });
+      lessonRect_(slide, left + labelW, top + 5, Math.max(2, barW * item.value / max), rowH - 14, color);
+      lessonBox_(slide, String(item.value) + (s.chart.unit || ''), left + labelW + Math.max(2, barW * item.value / max) + 6, top, 64, rowH - 4, { size: 13, middle: true });
+    });
+
+    y += rowH * items.length + 8;
+
+  } else if (s.kind === 'contrast' && (s.left || s.right)) {
+
+    const colW = (width - 24) / 2;
+
+    [s.left, s.right].forEach(function(side, k) {
+      if (!side) return;
+      const x = left + k * (colW + 24);
+      lessonBox_(slide, side.title, x, y, colW, 30, { size: 18, bold: true, color: k ? LESSON_KIND_COLORS.contrast : LESSON_COLORS.blue });
+      const text = side.quotes.map(function(q) { return '「' + q + '」'; }).join('\n\n');
+      lessonBox_(slide, text, x, y + 36, colW, bottom - y - 44, { size: lessonFontSize_(text, 16, 11), fill: LESSON_COLORS.soft });
+    });
+
+  } else if (s.quotes.length) {
+
+    const n = s.quotes.length;
+    const gap = 10;
+    const h = (bottom - y - gap * (n - 1)) / n;
+
+    s.quotes.forEach(function(q, i) {
+      lessonBox_(slide, '「' + q + '」', left, y + i * (h + gap), width, h, { size: lessonFontSize_(q, n === 1 ? 26 : 18, 11), fill: LESSON_COLORS.soft, middle: true });
+    });
+
+  } else if (s.lines.length) {
+
+    const text = s.lines.join('\n');
+    lessonBox_(slide, text, left, y, width, bottom - y - 8, { size: lessonFontSize_(text, 20, 12) });
+  }
+
+  if (s.ask) {
+    lessonBox_(slide, '💬 ' + s.ask, left, H - 70, width, 50, { size: lessonFontSize_(s.ask, 18, 12), fill: LESSON_COLORS.ask, middle: true });
+  }
+}
+
+
+function getLessonExportFolder_() {
+
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('LESSON_EXPORT_FOLDER_ID');
+
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (error) { /* 被刪掉了，重建 */ }
+  }
+
+  const folder = DriveApp.createFolder(LESSON_EXPORT_FOLDER);
+  props.setProperty('LESSON_EXPORT_FOLDER_ID', folder.getId());
+
+  return folder;
+}
+
+
+function exportLessonToSlides(lessonId, shareEmail) {
+
+  const lesson = requireLesson_(lessonId);
+
+  if (!lesson.slides.length) {
+    throw new Error('還沒有投影片可以匯出');
+  }
+
+  const email = cleanText_(shareEmail);
+
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Gmail 格式不正確');
+  }
+
+  const pres = SlidesApp.create((lesson.title || '教學投影片') + '（AI 課堂）');
+  const blank = pres.getSlides();
+  const W = pres.getPageWidth();
+  const H = pres.getPageHeight();
+  const decks = {};
+  const problems = [];
+
+  lesson.slides.forEach(function(s) {
+
+    if (s.kind === 'source' && s.source && s.source.pageId) {
+      try {
+        decks[s.source.deckId] = decks[s.source.deckId] || SlidesApp.openById(s.source.deckId);
+        const original = decks[s.source.deckId].getSlideById(s.source.pageId);
+        if (original) {
+          const copied = pres.appendSlide(original);
+          if (s.note) copied.getNotesPage().getSpeakerNotesShape().getText().setText(s.note);
+          return;
+        }
+      } catch (error) { /* 讀不到原本的投影片，改放文字 */ }
+      problems.push('第 ' + (s.source.index || '?') + ' 張原本的投影片讀不到，改放文字');
+      s = Object.assign({}, s, { kind: 'text', title: s.title || ('回到原本第 ' + s.source.index + ' 張：' + s.source.title) });
+    }
+
+    const slide = pres.appendSlide(SlidesApp.PredefinedLayout.BLANK);
+
+    drawLessonSlide_(slide, s, W, H);
+
+    if (s.note) slide.getNotesPage().getSpeakerNotesShape().getText().setText(s.note);
+  });
+
+  blank.forEach(function(slide) { slide.remove(); });
+  pres.saveAndClose();
+
+  const file = DriveApp.getFileById(pres.getId());
+
+  try { file.moveTo(getLessonExportFolder_()); } catch (error) { /* 放在根目錄也可以 */ }
+
+  if (email) {
+    try {
+      file.addEditor(email);
+    } catch (error) {
+      problems.push('分享給 ' + email + ' 失敗：' + error.message);
+    }
+  }
+
+  withLock_(function() {
+    const again = findLessonRow_(lesson.id);
+    if (again) getLessonSheet_().getRange(again.rowNumber, LCOL.EXPORT).setValue(pres.getId());
+  });
+
+  return {
+    id: pres.getId(),
+    url: 'https://docs.google.com/presentation/d/' + pres.getId() + '/edit',
+    sharedWith: email && !problems.some(function(p) { return p.indexOf('分享給') === 0; }) ? email : '',
+    owner: scriptOwnerEmail_(),
+    problems: problems
+  };
 }

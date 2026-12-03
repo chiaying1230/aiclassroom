@@ -1,0 +1,1680 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <title>教學投影片｜AI 課堂</title>
+
+  <script src="config.js"></script>
+  <script src="gas-bridge.js"></script>
+  <script src="teacher-auth.js"></script>
+  <script src="teacher-course.js"></script>
+
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="admin.css">
+  <script src="features.js"></script>
+  <script src="shell.js" defer></script>
+
+  <style>
+    .page { --page-width: 1480px; padding-top: 28px; }
+
+    /* ---------- 列表 ---------- */
+    .lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+    .lesson-card { display: flex; flex-direction: column; gap: 6px; }
+    .lesson-card h3 { margin: 0; font-size: 18px; }
+    .lesson-card .meta { color: var(--ink-2); font-size: 14px; }
+    .lesson-card .k-actions { margin-top: auto; padding-top: 8px; }
+
+    /* ---------- 編輯 ---------- */
+    .ed-head { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 16px; }
+    .ed-head .back { color: var(--ink-2); text-decoration: none; font-size: 15px; }
+    .ed-head .back:hover { color: var(--blue); }
+    .ed-title { flex: 1 1 280px; min-width: 200px; height: 46px; font: 700 22px/1.2 var(--sans); padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--ink); }
+    .ed-title:hover, .ed-title:focus { border-color: var(--line); background: var(--surface); outline: none; }
+    .ed-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .save-state { font-size: 14px; color: var(--ink-2); min-width: 6em; }
+
+    .ed-grid { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .ed-grid > *, .work > * { min-width: 0; }
+    .side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; padding: 0 !important; }
+    .side-tabs { display: flex; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+    .side-tabs button { flex: 1; border: 0; background: none; padding: 12px 8px; font: 600 15px var(--sans); color: var(--ink-2); border-bottom: 3px solid transparent; cursor: pointer; }
+    .side-tabs button[aria-selected="true"] { color: var(--blue); border-bottom-color: var(--blue); }
+    .side-panel { padding: 14px 16px 18px; }
+
+    .qblock { border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: 12px; background: var(--surface); }
+    .qblock > summary { list-style: none; cursor: pointer; padding: 10px 12px; display: flex; gap: 8px; align-items: flex-start; }
+    .qblock > summary::-webkit-details-marker { display: none; }
+    .qblock > summary .qt { flex: 1; font-weight: 700; line-height: 1.45; }
+    .qblock > summary .qm { display: block; font-weight: 400; font-size: 13px; color: var(--ink-2); }
+    .qblock .qbody { padding: 0 12px 12px; }
+    .qtools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .ai-summary { font-size: 14px; background: var(--purple-soft); color: #3f2a86; border-radius: var(--radius-s); padding: 8px 10px; margin: 0 0 8px; }
+    .q-note { font-size: 14px; color: var(--ink-2); background: var(--surface-2); border-radius: var(--radius-s); padding: 8px 10px; margin: 0 0 8px; }
+
+    .cand { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); margin-top: 8px; cursor: pointer; background: var(--surface); }
+    .cand:hover { border-color: var(--line-strong); background: var(--surface-2); }
+    .cand.on { border-color: var(--blue); background: var(--blue-soft); }
+    .cand input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; }
+    .cand .ct { flex: 1; min-width: 0; }
+    .chip { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 1px 8px; margin-right: 4px; background: var(--surface-2); color: var(--ink-2); }
+    .chip.right { background: var(--green-soft); color: var(--green); }
+    .chip.wrong { background: var(--red-soft); color: var(--red); }
+    .chip.unique { background: #fff4d6; color: #8a6300; }
+    .chip.cross { background: var(--purple-soft); color: var(--purple); }
+    .chip.model { background: #e0f4f8; color: #0e6a80; }
+    .chip.contrast { background: var(--orange-soft); color: var(--orange); }
+    .chip.flag { background: var(--red); color: #fff; }
+    .cand .cn { font-weight: 700; margin-top: 2px; line-height: 1.45; }
+    .cand .cp { font-size: 13px; color: var(--ink-2); line-height: 1.5; margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+    .deck-form { display: flex; gap: 6px; }
+    .deck-form input { flex: 1; min-width: 0; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 0 10px; font: inherit; font-size: 14px; }
+    .deck-title { margin: 10px 0 6px; font-weight: 700; }
+    .deck-title a { color: var(--blue); }
+    .deck-slides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .deck-slide { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 6px; background: var(--surface); font-size: 13px; line-height: 1.4; }
+    .deck-slide .thumb { aspect-ratio: 16 / 9; background: var(--surface-2); border-radius: 4px; overflow: hidden; display: grid; place-items: center; color: var(--ink-2); font-size: 12px; text-align: center; padding: 2px; }
+    .deck-slide .thumb { position: relative; }
+    .deck-slide .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; background: #fff; }
+    .deck-slide .dt { margin: 4px 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .deck-slide button { width: 100%; }
+
+    /* 投影片列 */
+    .strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 12px; margin-bottom: 8px; }
+    .strip .mini { flex: 0 0 168px; cursor: pointer; border: 2px solid transparent; border-radius: 8px; padding: 2px; background: none; position: relative; text-align: left; }
+    .strip .mini[aria-current="true"] { border-color: var(--blue); }
+    .strip .mini .no { position: absolute; left: 6px; top: 4px; z-index: 1; font-size: 11px; font-weight: 700; background: rgba(15, 23, 42, .7); color: #fff; border-radius: 4px; padding: 0 5px; }
+    .strip .add { flex: 0 0 120px; border: 2px dashed var(--line-strong); border-radius: 8px; background: none; color: var(--ink-2); font: 600 14px var(--sans); cursor: pointer; }
+
+    .work { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+    .slide-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .form { display: grid; gap: 10px; }
+    .form .k-field { margin: 0; }
+    .form textarea { min-height: 70px; }
+    .form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .empty-work { text-align: center; color: var(--ink-2); padding: 60px 20px; }
+
+    /* ---------- 投影片本身（cqw 讓縮圖、預覽、投影、列印都同比例） ---------- */
+    .slide {
+      container-type: inline-size; aspect-ratio: 16 / 9; position: relative; overflow: hidden;
+      background: #fff; color: #1f2937; border-radius: 10px; box-shadow: 0 1px 3px rgba(16, 24, 40, .18);
+      font-family: var(--sans); --accent: #2563eb;
+    }
+    .slide .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 1.7cqw; background: var(--accent); }
+    .slide .in { position: absolute; inset: 4cqw 5cqw 3.6cqw 6.6cqw; display: flex; flex-direction: column; gap: 1.3cqw; }
+    .slide .tag { font-size: 1.9cqw; font-weight: 700; color: var(--accent); line-height: 1.2; }
+    .slide h3 { margin: 0; font-size: var(--ts, 3.8cqw); line-height: 1.3; font-weight: 800; }
+    .slide .sub { font-size: 2cqw; color: #64748b; line-height: 1.4; }
+    .slide .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.2cqw; overflow: hidden; }
+    .slide .quote { flex: 1; min-height: 0; display: flex; align-items: center; background: #f1f5f9; border-radius: 1cqw; padding: 1.2cqw 2.2cqw; font-size: var(--qs, 2.6cqw); line-height: 1.5; overflow: hidden; }
+    .slide .lines { margin: 0; padding-left: 3cqw; font-size: var(--ls, 2.6cqw); line-height: 1.6; }
+    .slide .ask { background: #fff7d6; border-radius: 1cqw; padding: 1.2cqw 2cqw; font-size: 2.4cqw; font-weight: 600; line-height: 1.4; }
+    .slide .chart { display: grid; grid-template-columns: minmax(0, 30%) 1fr auto; gap: var(--cg, 1.6cqw) 1.4cqw; align-items: center; font-size: var(--cf, 2.3cqw); }
+    .slide .chart .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .slide .chart .track { height: var(--ch, 3cqw); }
+    .slide .chart .fill { height: 100%; border-radius: .5cqw; background: #94a3b8; min-width: .4cqw; }
+    .slide .chart .fill.right { background: #16a34a; }
+    .slide .chart .fill.wrong { background: #dc2626; }
+    .slide .chart .val { font-weight: 700; }
+    .slide .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2cqw; }
+    .slide .col { display: flex; flex-direction: column; gap: 1cqw; min-height: 0; }
+    .slide .col h4 { margin: 0; font-size: 2.4cqw; color: #2563eb; }
+    .slide .col + .col h4 { color: #ea580c; }
+    .slide .col .quote { font-size: 2cqw; }
+    .slide.cover .in { justify-content: center; }
+    .slide.cover h3 { font-size: 5cqw; }
+    .slide.cover .sub { font-size: 2.6cqw; }
+    .slide.source { background: #0f172a; }
+    .slide.source img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .slide.source .ph { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: #e2e8f0; padding: 6cqw; font-size: 3cqw; line-height: 1.5; }
+    .slide.source .ph small { display: block; font-size: 1.8cqw; color: #94a3b8; margin-bottom: 1cqw; }
+    .slide.source .stamp { position: absolute; left: 1.6cqw; bottom: 1.4cqw; font-size: 1.5cqw; background: rgba(15, 23, 42, .75); color: #fff; padding: .3cqw 1cqw; border-radius: .6cqw; }
+    .strip .slide { border-radius: 6px; }
+
+    /* ---------- 投影 ---------- */
+    .present { position: fixed; inset: 0; z-index: 300; background: #0b1220; display: grid; grid-template-rows: 1fr auto; }
+    .present[hidden] { display: none; }
+    .present .stage { display: grid; place-items: center; min-height: 0; padding: 2vh 2vw 0; }
+    .present .stage .slide { width: min(96vw, calc((100vh - 70px) * 16 / 9)); border-radius: 0; box-shadow: none; }
+    .present .bar-bottom { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px; color: #cbd5e1; font-size: 14px; }
+    .present .bar-bottom button { background: transparent; color: #e2e8f0; border: 1px solid rgba(255, 255, 255, .35); border-radius: 8px; height: 36px; padding: 0 12px; font: inherit; cursor: pointer; }
+    .present .notes { position: fixed; right: 16px; bottom: 60px; width: min(420px, 40vw); max-height: 40vh; overflow: auto; background: #fff; color: #111827; border-radius: 10px; padding: 12px 14px; font-size: 15px; line-height: 1.6; white-space: pre-wrap; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+
+    .print-deck { display: none; }
+
+    @media (max-width: 1100px) {
+      .ed-grid { grid-template-columns: minmax(0, 1fr); }
+      .side { position: static; max-height: none; }
+      .work { grid-template-columns: minmax(0, 1fr); }
+      .page { padding: 20px 14px 60px; }
+      .form .two { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      @page { size: 254mm 142.875mm; margin: 0; }
+      body > *:not(.print-deck) { display: none !important; }
+      .print-deck { display: block !important; }
+      .print-deck .slide { width: 254mm; border-radius: 0; box-shadow: none; break-after: page; page-break-after: always; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body data-shell-collapsed="true">
+
+<main class="page">
+
+  <!-- 所有教學投影片 -->
+  <section id="listView" hidden>
+    <header class="page-header">
+      <div>
+        <h1>教學投影片</h1>
+        <p>把學生的回答整理成上課用的投影片：全班答對、答錯、特別的想法，勾選後就能投影或匯出成 Google 簡報。投影片上不會出現學生姓名。</p>
+      </div>
+      <div class="page-actions">
+        <button type="button" class="k-btn primary" onclick="openPicker('new')">＋ 新增教學投影片</button>
+      </div>
+    </header>
+    <div id="lessonList" class="lesson-list"><div class="k-card k-empty">讀取中……</div></div>
+  </section>
+
+  <!-- 編輯一份 -->
+  <section id="editorView" hidden>
+    <div class="ed-head">
+      <a class="back" href="lesson.html" onclick="return leaveTo('lesson.html')">← 所有教學投影片</a>
+      <input class="ed-title" id="lessonTitle" maxlength="100" aria-label="教學投影片標題" oninput="setTitle(this.value)">
+      <div class="ed-actions">
+        <span class="save-state" id="saveState" role="status"></span>
+        <button type="button" class="k-btn" onclick="saveNow()">💾 儲存</button>
+        <button type="button" class="k-btn" onclick="startPresent(0)">▶ 投影</button>
+        <button type="button" class="k-btn" onclick="printDeck()">🖨 列印 PDF</button>
+        <button type="button" class="k-btn primary" onclick="openExport()">⬆ 匯出 Google 簡報</button>
+      </div>
+    </div>
+
+    <div class="ed-grid">
+      <aside class="k-card side" aria-label="素材">
+        <div class="side-tabs" role="tablist">
+          <button type="button" role="tab" id="tabCand" aria-selected="true" onclick="sideTab('cand')">候選回答</button>
+          <button type="button" role="tab" id="tabDeck" aria-selected="false" onclick="sideTab('deck')">原本的 Google 簡報</button>
+        </div>
+
+        <div class="side-panel" id="panelCand">
+          <div id="candList"></div>
+          <button type="button" class="k-btn small" onclick="openPicker('add')">＋ 加入其他題目</button>
+        </div>
+
+        <div class="side-panel" id="panelDeck" hidden>
+          <p class="k-hint" style="margin:0 0 10px">貼上你原本上課用的 Google 簡報網址。亮點投影片後面可以接著放原本的那一張，匯出時會把原本那張直接複製進來。</p>
+          <form class="deck-form" onsubmit="loadDeck(); return false;">
+            <input id="deckUrl" placeholder="https://docs.google.com/presentation/d/…" aria-label="Google 簡報網址">
+            <button type="submit" class="k-btn small">讀取</button>
+          </form>
+          <p class="k-message" id="deckMessage" role="status"></p>
+          <div id="deckBox"></div>
+        </div>
+      </aside>
+
+      <section aria-label="投影片">
+        <div class="strip" id="strip" aria-label="投影片順序"></div>
+        <div class="work" id="work"></div>
+      </section>
+    </div>
+  </section>
+
+</main>
+
+<!-- 選題目 -->
+<dialog class="k-dialog" id="pickerDialog" aria-labelledby="pickerTitle">
+  <form method="dialog" onsubmit="return pickDone(event)">
+    <h2 id="pickerTitle">選擇題目</h2>
+    <p class="k-sub">可以一次選好幾題，做成同一份投影片。</p>
+    <div id="pickerList" style="max-height:50vh;overflow:auto;display:grid;gap:6px"></div>
+    <div class="k-actions">
+      <button type="submit" class="k-btn primary">確定</button>
+      <button type="button" class="k-btn" onclick="this.closest('dialog').close()">取消</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 匯出 -->
+<dialog class="k-dialog" id="exportDialog" aria-labelledby="exportTitle">
+  <form method="dialog" onsubmit="return doExport(event)">
+    <h2 id="exportTitle">匯出成 Google 簡報</h2>
+    <p class="k-sub">會建立一份新的 Google 簡報，放在網站管理者的雲端硬碟「AI課堂教學投影片」資料夾。填上你的 Gmail，就會分享給你（可以編輯），之後在自己的雲端硬碟就能打開，把投影片複製到原本的簡報裡。</p>
+    <div class="k-field">
+      <label for="exportEmail">分享給這個 Gmail <span class="k-hint">（可不填）</span></label>
+      <input id="exportEmail" type="email" placeholder="例如：teacher@gmail.com" autocomplete="email">
+    </div>
+    <div id="exportResult" role="status"></div>
+    <div class="k-actions">
+      <button type="submit" class="k-btn primary" id="exportGo">建立 Google 簡報</button>
+      <button type="button" class="k-btn" onclick="this.closest('dialog').close()">關閉</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 投影 -->
+<div class="present" id="present" hidden role="dialog" aria-modal="true" aria-label="投影">
+  <div class="stage" id="stage" onclick="stepPresent(1)"></div>
+  <div class="bar-bottom">
+    <button type="button" onclick="stepPresent(-1)">◀</button>
+    <span id="presentCount"></span>
+    <button type="button" onclick="stepPresent(1)">▶</button>
+    <button type="button" id="notesToggle" aria-pressed="false" onclick="toggleNotes()">講者備註（N）</button>
+    <button type="button" onclick="stopPresent()">✕ 離開（Esc）</button>
+  </div>
+  <div class="notes" id="presentNotes" hidden></div>
+</div>
+
+<div class="print-deck" id="printDeck"></div>
+<div class="k-toast" id="toast" role="status" hidden></div>
+
+<script>
+  /* ==================================================
+     教學投影片
+     資料：getLessonData（作答統計，不含姓名）、analyzeLessonQuestion（AI 判斷）
+     存在「教學簡報」工作表；可以投影、列印、匯出成 Google 簡報。
+  ================================================== */
+
+  const THRESHOLD = 0.5;      // 超過五成算「集體答對／答錯」
+  const AUTO_TYPES = { single: 1, multiple: 1, truefalse: 1, fill: 1, matching: 1 };
+  const KIND_COLORS = { cover: '#2563eb', data: '#2563eb', right: '#16a34a', wrong: '#dc2626', unique: '#ca8a04', cross: '#7c3aed', model: '#0891b2', contrast: '#ea580c', source: '#475569', text: '#475569' };
+
+  const S = {
+    course: null,
+    lesson: null,        // { id, courseId, title, questionIds, slides, analysis, source, settings }
+    data: {},            // 題目ID → getLessonData 的結果
+    questions: [],       // 這門課的題目（選題目用）
+    deck: null,          // 原本的 Google 簡報
+    thumbs: {},          // pageId → 縮圖網址
+    current: 0,
+    dirty: false,
+    saving: null,
+    saveTimer: 0,
+    present: -1,
+    pickerMode: 'new'
+  };
+
+  const $ = function(id) { return document.getElementById(id); };
+
+
+  function api(fn) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function(resolve, reject) {
+      const runner = google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function(error) { reject(error instanceof Error ? error : new Error(String(error && error.message || error))); });
+      runner[fn].apply(runner, args);
+    });
+  }
+
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+
+  function shorten(text, n) {
+    text = String(text || '').replace(/\s+/g, ' ').trim();
+    return text.length > n ? text.substring(0, n) + '…' : text;
+  }
+
+
+  function pct(part, whole) {
+    return whole ? Math.round(part / whole * 100) : 0;
+  }
+
+
+  function newId() {
+    return 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+
+  let toastTimer = 0;
+
+  function toast(text) {
+    const el = $('toast');
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function() { el.hidden = true; }, 3200);
+  }
+
+
+  /* ---------------- 開始 ---------------- */
+
+  const params = new URLSearchParams(location.search);
+
+  TeacherCourse.ready(function(ctx) {
+
+    S.course = ctx.course;
+
+    if (params.get('id')) {
+      openLesson(params.get('id'));
+    } else if (params.get('questionId')) {
+      newLesson([params.get('questionId')]);
+    } else {
+      showList();
+    }
+  });
+
+
+  function showList() {
+
+    $('listView').hidden = false;
+    $('editorView').hidden = true;
+
+    if (!S.course) {
+      $('lessonList').innerHTML = '<div class="k-card k-empty">請先建立課程。</div>';
+      return;
+    }
+
+    api('listLessons', S.course.id).then(function(list) {
+
+      if (!list.length) {
+        $('lessonList').innerHTML = '<div class="k-card k-empty">還沒有教學投影片。按「＋ 新增教學投影片」選題目，或在「課堂討論」按「📑 做成教學投影片」。</div>';
+        return;
+      }
+
+      $('lessonList').innerHTML = list.map(function(l) {
+        return '<article class="k-card lesson-card">' +
+          '<h3>' + escapeHtml(l.title) + '</h3>' +
+          '<div class="meta">' + l.questionIds.length + ' 題・' + l.slideCount + ' 張投影片・' + escapeHtml(l.updatedAt) + ' 更新</div>' +
+          '<div class="k-actions">' +
+            '<a class="k-btn primary small" href="lesson.html?id=' + encodeURIComponent(l.id) + '">開啟</a>' +
+            (l.exportUrl ? '<a class="k-btn small" href="' + escapeHtml(l.exportUrl) + '" target="_blank" rel="noopener">Google 簡報 ↗</a>' : '') +
+            '<button type="button" class="k-btn small danger" onclick="removeLesson(\'' + escapeHtml(l.id) + '\', this)">刪除</button>' +
+          '</div></article>';
+      }).join('');
+
+    }).catch(function(error) {
+      $('lessonList').innerHTML = '<div class="k-card k-empty">讀取失敗：' + escapeHtml(error.message) + '</div>';
+    });
+  }
+
+
+  function removeLesson(id, button) {
+
+    if (!confirm('確定要刪除這份教學投影片嗎？已經匯出的 Google 簡報不會被刪掉。')) return;
+
+    button.disabled = true;
+
+    api('deleteLesson', id).then(function() {
+      toast('已刪除');
+      showList();
+    }).catch(function(error) {
+      button.disabled = false;
+      alert(error.message);
+    });
+  }
+
+
+  function openLesson(id) {
+
+    $('listView').hidden = true;
+    $('editorView').hidden = false;
+    $('candList').innerHTML = '<p class="k-hint">讀取中……</p>';
+
+    api('getLesson', id).then(function(lesson) {
+      S.lesson = lesson;
+      afterOpen();
+    }).catch(function(error) {
+      $('editorView').innerHTML = '<div class="k-card k-empty">' + escapeHtml(error.message) + '　<a href="lesson.html">回到列表</a></div>';
+    });
+  }
+
+
+  function newLesson(questionIds) {
+
+    if (!S.course) {
+      showList();
+      return;
+    }
+
+    const today = new Date();
+
+    S.lesson = {
+      id: '',
+      courseId: S.course.id,
+      title: '教學投影片 ' + (today.getMonth() + 1) + '/' + today.getDate(),
+      questionIds: questionIds.slice(),
+      slides: [],
+      analysis: {},
+      source: null,
+      settings: {}
+    };
+
+    $('listView').hidden = true;
+    $('editorView').hidden = false;
+
+    afterOpen(true);
+  }
+
+
+  function afterOpen(isNew) {
+
+    $('lessonTitle').value = S.lesson.title;
+    renderAll();
+
+    loadQuestionData(S.lesson.questionIds).then(function() {
+
+      if (isNew) {
+        const first = S.data[S.lesson.questionIds[0]];
+        if (first) {
+          S.lesson.title = first.question.title + '：上課回顧';
+          $('lessonTitle').value = S.lesson.title;
+        }
+        S.lesson.slides.push(coverSlide());
+        markDirty();
+      }
+
+      renderAll();
+    });
+
+    if (S.lesson.source && S.lesson.source.id) {
+      $('deckUrl').value = S.lesson.source.url || S.lesson.source.id;
+      loadDeck(true);
+    }
+  }
+
+
+  function coverSlide() {
+
+    const titles = S.lesson.questionIds.map(function(id) { return S.data[id] ? S.data[id].question.title : ''; }).filter(Boolean);
+    const total = S.lesson.questionIds.reduce(function(sum, id) { return sum + (S.data[id] ? S.data[id].total : 0); }, 0);
+    const d = new Date();
+
+    return {
+      id: newId(),
+      kind: 'cover',
+      title: S.lesson.title,
+      subtitle: (S.course ? S.course.name + '・' : '') + d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(),
+      lines: titles.length ? ['看看大家怎麼想：' + titles.join('、') + (total ? '（共 ' + total + ' 份回答）' : '')] : [],
+      note: '先請學生回想上次作答的題目，再一起看全班的想法。'
+    };
+  }
+
+
+  function loadQuestionData(ids) {
+
+    const need = ids.filter(function(id) { return !S.data[id]; });
+
+    return Promise.all(need.map(function(id) {
+      return api('getLessonData', id).then(function(d) {
+        S.data[id] = d;
+      }).catch(function(error) {
+        S.data[id] = { error: error.message, question: { id: id, title: '（讀不到這題）' }, total: 0 };
+      });
+    }));
+  }
+
+
+  /* ---------------- 候選回答 ---------------- */
+
+  /*
+   * 依作答統計與 AI 判斷，列出可以做成投影片的候選。
+   * 每個候選有 key（勾選時記在投影片的 candidateKey）與 make()（產生投影片）。
+   */
+  function buildCandidates(d, ai) {
+
+    const list = [];
+    const q = d.question;
+    const n = d.total;
+
+    if (d.error || !n) return list;
+
+    ai = ai || {};
+
+    const add = function(c) { c.questionId = q.id; list.push(c); };
+
+    if (d.auto) {
+
+      const st = d.auto;
+      const answered = st.answered || n;
+      const rightRate = st.fullyCorrect / answered;
+      const aiItems = ai.items || {};
+
+      add({
+        key: 'data:' + q.id, kind: 'data', chip: '📊 全班數據',
+        name: '全班作答分布', preview: answered + ' 人作答，全對 ' + st.fullyCorrect + ' 人（' + pct(st.fullyCorrect, answered) + '%）',
+        make: function() {
+          const items = st.options
+            ? st.options.map(function(o) { return { label: o.text, value: o.count, mark: o.correct ? 'right' : (o.count ? 'wrong' : '') }; })
+            : st.items.map(function(it) { return { label: it.label, value: pct(it.right, it.total), mark: it.right / (it.total || 1) > THRESHOLD ? 'right' : 'wrong' }; });
+          return {
+            kind: 'data', tag: '📊 全班數據', title: q.title,
+            subtitle: answered + ' 人作答，全對 ' + st.fullyCorrect + ' 人（' + pct(st.fullyCorrect, answered) + '%）' + (st.items ? '・長條是每一格的答對率' : ''),
+            chart: { unit: st.options ? ' 人' : '%', items: items.slice(0, 12) },
+            note: (ai.summary ? ai.summary + '\n' : '') + '先讓學生猜猜看全班答對多少，再公布數據。'
+          };
+        }
+      });
+
+      if (rightRate > THRESHOLD) {
+        add({
+          key: 'right:' + q.id, kind: 'right', chip: '✅ 集體答對', flag: '超過五成',
+          name: '大部分同學都答對了', preview: pct(st.fullyCorrect, answered) + '% 全對',
+          make: function() {
+            return {
+              kind: 'right', tag: '✅ 大家都懂了', title: q.title,
+              lines: ['正確答案：' + st.correctAnswer.replace(/\n/g, '　'), pct(st.fullyCorrect, answered) + '% 的同學全對'],
+              ask: '答對的同學，你是怎麼想的？',
+              note: '請一位答對的同學說明思考過程，確認不是猜對的。'
+            };
+          }
+        });
+      } else {
+        add({
+          key: 'wrong:' + q.id, kind: 'wrong', chip: '❌ 集體答錯', flag: '超過五成',
+          name: '超過一半的同學沒有全對', preview: '只有 ' + pct(st.fullyCorrect, answered) + '% 全對',
+          make: function() {
+            return {
+              kind: 'wrong', tag: '❌ 再想想', title: q.title,
+              lines: ['只有 ' + pct(st.fullyCorrect, answered) + '% 的同學全對'],
+              ask: '這題難在哪裡？',
+              note: (ai.summary ? ai.summary + '\n' : '') + '先不要公布答案，讓學生分組討論後再作答一次。'
+            };
+          }
+        });
+      }
+
+      // 錯誤選項：最多人選的那個一定列出，其他超過三成的也列出
+      if (st.options) {
+
+        const wrongs = st.options.filter(function(o) { return !o.correct && o.count > 0; })
+          .sort(function(a, b) { return b.count - a.count; });
+
+        wrongs.forEach(function(o, i) {
+
+          const share = o.count / answered;
+
+          if (i > 0 && share < 0.3) return;
+
+          const extra = aiItems[o.key] || {};
+
+          add({
+            key: 'wrong:' + q.id + ':' + o.key, kind: 'wrong',
+            chip: share > THRESHOLD ? '❌ 集體答錯' : '❌ 常見錯誤', flag: share > THRESHOLD ? '超過五成' : '',
+            name: pct(o.count, answered) + '% 選了「' + o.text + '」', preview: extra.why || '正確答案：' + st.correctAnswer.replace(/\n/g, '　'),
+            make: function() {
+              return {
+                kind: 'wrong', tag: '❌ 常見的想法', title: pct(o.count, answered) + '% 的同學選了「' + o.text + '」',
+                subtitle: q.title,
+                lines: ['選這個的同學可能是怎麼想的？', '正確答案：' + st.correctAnswer.replace(/\n/g, '　')],
+                ask: extra.ask || '為什麼這個選項看起來很合理？',
+                note: [extra.why ? '可能原因：' + extra.why : '', extra.note || '先請選這個選項的同學說說理由，不要急著糾正。'].filter(Boolean).join('\n')
+              };
+            }
+          });
+        });
+      }
+
+      // 填空、連連看：答錯超過五成的格子，加上答錯最多的那一格
+      if (st.items) {
+
+        const ranked = st.items.slice().sort(function(a, b) { return (a.right / (a.total || 1)) - (b.right / (b.total || 1)); });
+
+        ranked.forEach(function(it, i) {
+
+          const wrongShare = 1 - it.right / (it.total || 1);
+
+          if (!(wrongShare > THRESHOLD || (i === 0 && wrongShare > 0))) return;
+
+          const extra = aiItems[it.key] || {};
+          const common = it.wrong.map(function(w) { return '「' + w.text + '」' + w.count + ' 人'; }).join('、');
+
+          add({
+            key: 'wrong:' + q.id + ':' + it.key, kind: 'wrong',
+            chip: wrongShare > THRESHOLD ? '❌ 集體答錯' : '❌ 常見錯誤', flag: wrongShare > THRESHOLD ? '超過五成' : '',
+            name: it.label + '：' + pct(it.total - it.right, it.total) + '% 答錯', preview: common ? '常見：' + common : '',
+            make: function() {
+              return {
+                kind: 'wrong', tag: '❌ 常見的想法', title: it.label + '：' + pct(it.total - it.right, it.total) + '% 的同學答錯',
+                subtitle: q.title,
+                lines: [common ? '常見的答案：' + common : '', '正確：' + it.correctText].filter(Boolean),
+                ask: extra.ask || '這些答案和正確答案差在哪裡？',
+                note: [extra.why ? '可能原因：' + extra.why : '', extra.note || ''].filter(Boolean).join('\n')
+              };
+            }
+          });
+        });
+      }
+
+      return list;
+    }
+
+    // ---------- 開放題 ----------
+
+    const cats = d.categories || [];
+    const answers = d.answers || [];
+    const verdicts = ai.categories || {};
+
+    if (!cats.length) {
+
+      const top = answers.filter(function(a) { return a.ratio !== null && a.ratio >= 0.9; });
+
+      if (top.length) add(modelCandidate(q, top));
+
+      return list;
+    }
+
+    const members = {};
+
+    cats.forEach(function(c) {
+      members[c.id] = answers.filter(function(a) { return a.categoryId === c.id || (a.extraCategoryIds || []).indexOf(c.id) >= 0; });
+    });
+
+    const pickQuotes = function(arr, k) {
+      // 優先選長短適中的回答
+      return arr.slice().sort(function(a, b) {
+        return Math.abs(a.answer.length - 40) - Math.abs(b.answer.length - 40);
+      }).slice(0, k || 3).map(function(a) { return shorten(a.answer, 140); });
+    };
+
+    add({
+      key: 'data:' + q.id, kind: 'data', chip: '📊 全班數據',
+      name: '各類想法的人數', preview: n + ' 份回答，分成 ' + cats.length + ' 類',
+      make: function() {
+        return {
+          kind: 'data', tag: '📊 全班的想法', title: q.title,
+          subtitle: n + ' 份回答（一份回答可以同時屬於好幾類）',
+          chart: {
+            unit: ' 人',
+            items: cats.map(function(c) {
+              const v = (verdicts[c.id] || {}).verdict;
+              return { label: c.name, value: members[c.id].length, mark: v === 'fit' ? 'right' : v === 'misconception' ? 'wrong' : '' };
+            }).slice(0, 12)
+          },
+          note: (ai.summary ? ai.summary + '\n' : '') + '先讓學生看看全班有哪些想法，猜猜看哪一種最多人。'
+        };
+      }
+    });
+
+    const sorted = cats.slice().sort(function(a, b) { return members[b.id].length - members[a.id].length; });
+
+    sorted.forEach(function(c, i) {
+
+      const m = members[c.id];
+      const share = m.length / n;
+      const v = verdicts[c.id] || {};
+
+      if (!m.length) return;
+
+      let kind = '', chip = '', flag = '', tag = '';
+
+      if (v.verdict === 'fit') {
+        kind = 'right'; chip = share > THRESHOLD ? '✅ 集體答對' : '✅ 符合目標'; flag = share > THRESHOLD ? '超過五成' : ''; tag = '✅ 大家都懂了';
+      } else if (v.verdict === 'misconception') {
+        kind = 'wrong'; chip = share > THRESHOLD ? '❌ 集體答錯' : '❌ 可能是迷思'; flag = share > THRESHOLD ? '超過五成' : ''; tag = '❌ 再想想';
+      } else if (v.verdict === 'partial') {
+        kind = 'right'; chip = '🔎 部分理解'; tag = '🔎 方向對了，還可以更完整';
+      } else if (m.length <= 2 && n >= 6) {
+        kind = 'unique'; chip = '💡 獨特想法'; tag = '💡 特別的想法';
+      } else if (i === 0) {
+        kind = 'text'; chip = '👥 人數最多'; tag = '👥 最多人這樣想';
+      } else if (share >= 0.2) {
+        kind = 'text'; chip = '👥 常見想法'; tag = '👥 常見的想法';
+      } else {
+        return;
+      }
+
+      add({
+        key: 'cat:' + q.id + ':' + c.id, kind: kind, chip: chip, flag: flag,
+        name: c.name + '（' + m.length + ' 人，' + pct(m.length, n) + '%）',
+        preview: v.why || shorten(m[0].answer, 60),
+        make: function() {
+          return {
+            kind: kind, tag: tag, title: c.name,
+            subtitle: m.length + ' 位同學（' + pct(m.length, n) + '%）・' + q.title,
+            quotes: pickQuotes(m, kind === 'unique' ? 2 : 3),
+            ask: v.ask || (kind === 'wrong' ? '這樣想的話，會發生什麼事？' : '你同意這個說法嗎？為什麼？'),
+            note: [v.why ? 'AI 判斷：' + v.why : '', v.note || ''].filter(Boolean).join('\n')
+          };
+        }
+      });
+    });
+
+    (ai.unique || []).forEach(function(u) {
+
+      const a = answers.filter(function(x) { return x.answerId === u.answerId; })[0];
+
+      if (!a) return;
+
+      add({
+        key: 'unique:' + q.id + ':' + a.answerId, kind: 'unique', chip: '💡 獨特想法',
+        name: '一個特別的想法', preview: shorten(a.answer, 70),
+        make: function() {
+          return {
+            kind: 'unique', tag: '💡 特別的想法', title: '有同學想到了這個', subtitle: q.title,
+            quotes: [shorten(a.answer, 300)],
+            ask: '這個想法和我們學的有什麼關係？',
+            note: [u.why ? 'AI 判斷：' + u.why : '', u.note || '可以先問全班有沒有人也這樣想過。'].filter(Boolean).join('\n')
+          };
+        }
+      });
+    });
+
+    const cross = answers.filter(function(a) { return (a.extraCategoryIds || []).length; });
+
+    if (cross.length) {
+      add({
+        key: 'cross:' + q.id, kind: 'cross', chip: '🔀 跨類別',
+        name: cross.length + ' 份回答同時想到好幾件事', preview: shorten(cross[0].answer, 60),
+        make: function() {
+          return {
+            kind: 'cross', tag: '🔀 同時想到好幾件事', title: '一個回答，好幾個想法', subtitle: q.title,
+            quotes: pickQuotes(cross, 3),
+            ask: '這些回答把哪些想法連在一起？',
+            note: '請學生找出每個回答裡包含了哪幾類想法。'
+          };
+        }
+      });
+    }
+
+    const top = answers.filter(function(a) { return a.ratio !== null && a.ratio >= 0.9; });
+
+    if (top.length) add(modelCandidate(q, top));
+
+    if (sorted.length >= 2) {
+
+      let a = sorted.filter(function(c) { return (verdicts[c.id] || {}).verdict === 'fit'; })[0];
+      let b = sorted.filter(function(c) { return (verdicts[c.id] || {}).verdict === 'misconception'; })[0];
+
+      if (!a || !b) { a = sorted[0]; b = sorted[1]; }
+
+      add({
+        key: 'contrast:' + q.id, kind: 'contrast', chip: '⚖ 兩種觀點',
+        name: '「' + a.name + '」對照「' + b.name + '」', preview: '左右並排，讓全班討論',
+        make: function() {
+          return {
+            kind: 'contrast', tag: '⚖ 兩種觀點', title: '你比較同意哪一種？', subtitle: q.title,
+            left: { title: a.name, quotes: pickQuotes(members[a.id], 2) },
+            right: { title: b.name, quotes: pickQuotes(members[b.id], 2) },
+            ask: '兩種說法哪裡不一樣？可以怎麼驗證？',
+            note: '先讓學生選邊，再請兩邊各派一位說明。'
+          };
+        }
+      });
+    }
+
+    return list;
+  }
+
+
+  function modelCandidate(q, top) {
+    return {
+      key: 'model:' + q.id, kind: 'model', chip: '⭐ 示範回答', questionId: q.id,
+      name: top.length + ' 份老師給高分的回答', preview: shorten(top[0].answer, 60),
+      make: function() {
+        return {
+          kind: 'model', tag: '⭐ 示範回答', title: '這些回答好在哪裡？', subtitle: q.title,
+          quotes: top.slice(0, 3).map(function(a) { return shorten(a.answer, 160); }),
+          ask: '這些回答有哪些共同點？',
+          note: '請學生找出好回答的共同特徵，當作下次作答的參考。'
+        };
+      }
+    };
+  }
+
+
+  function slideOfCandidate(key) {
+    return S.lesson.slides.filter(function(s) { return s.candidateKey === key; })[0] || null;
+  }
+
+
+  function renderCandidates() {
+
+    if (!S.lesson.questionIds.length) {
+      $('candList').innerHTML = '<p class="q-note">還沒有選題目。</p>';
+      return;
+    }
+
+    $('candList').innerHTML = S.lesson.questionIds.map(function(qid) {
+
+      const d = S.data[qid];
+
+      if (!d) return '<div class="qblock"><p class="q-note" style="margin:10px">讀取中……</p></div>';
+
+      const ai = S.lesson.analysis[qid];
+      const cands = buildCandidates(d, ai);
+      const canAnalyze = !d.error && d.total && (d.auto || (d.categories && d.categories.length));
+      let body = '';
+
+      if (d.error) {
+        body = '<p class="q-note">' + escapeHtml(d.error) + '</p>';
+      } else if (!d.total) {
+        body = '<p class="q-note">這題還沒有人作答。</p>';
+      } else {
+
+        if (!d.auto && !(d.categories || []).length) {
+          body += '<p class="q-note">這題還沒有分類，所以只能列出老師給高分的回答。到 <a href="discuss.html?questionId=' + encodeURIComponent(qid) + '">課堂討論</a> 分類後，就會出現全班答對、答錯、獨特想法等候選。</p>';
+        }
+
+        if (ai && ai.summary) {
+          body += '<p class="ai-summary">🤖 ' + escapeHtml(ai.summary) + '</p>';
+        }
+
+        body += cands.map(function(c) {
+          const on = !!slideOfCandidate(c.key);
+          return '<label class="cand' + (on ? ' on' : '') + '">' +
+            '<input type="checkbox"' + (on ? ' checked' : '') + ' onchange="toggleCandidate(\'' + escapeHtml(qid) + '\', \'' + escapeHtml(c.key) + '\', this.checked)">' +
+            '<span class="ct"><span class="chip ' + c.kind + '">' + escapeHtml(c.chip) + '</span>' +
+            (c.flag ? '<span class="chip flag">' + escapeHtml(c.flag) + '</span>' : '') +
+            '<div class="cn">' + escapeHtml(c.name) + '</div>' +
+            (c.preview ? '<div class="cp">' + escapeHtml(c.preview) + '</div>' : '') +
+            '</span></label>';
+        }).join('') || '<p class="q-note">目前沒有候選。</p>';
+      }
+
+      return '<details class="qblock" open><summary><span class="qt">' + escapeHtml(d.question.title) +
+        '<span class="qm">' + escapeHtml(d.question.typeLabel || '') + (d.total ? '・' + d.total + ' 份回答' : '') + '</span></span>' +
+        '<button type="button" class="k-btn small" title="從這份投影片移除這題" onclick="event.preventDefault(); removeQuestion(\'' + escapeHtml(qid) + '\')">移除</button></summary>' +
+        '<div class="qbody">' +
+          (canAnalyze ? '<div class="qtools"><button type="button" class="k-btn small" id="ai_' + escapeHtml(qid) + '" onclick="analyze(\'' + escapeHtml(qid) + '\')">' +
+            (ai ? '🤖 重新請 AI 分析' : '🤖 請 AI 找出迷思與特別想法') + '</button>' +
+            (ai && ai.analyzedAt ? '<span class="k-hint">' + escapeHtml(ai.analyzedAt) + ' 分析</span>' : '') + '</div>' : '') +
+          body +
+        '</div></details>';
+    }).join('');
+  }
+
+
+  function analyze(qid) {
+
+    const button = $('ai_' + qid);
+
+    if (button) {
+      button.disabled = true;
+      button.textContent = '🤖 分析中……';
+    }
+
+    api('analyzeLessonQuestion', qid).then(function(result) {
+      S.lesson.analysis[qid] = result;
+      markDirty();
+      renderCandidates();
+      toast('AI 分析完成，候選已更新');
+    }).catch(function(error) {
+      alert(error.message);
+      renderCandidates();
+    });
+  }
+
+
+  function toggleCandidate(qid, key, on) {
+
+    const existing = slideOfCandidate(key);
+
+    if (!on) {
+      if (existing) removeSlide(S.lesson.slides.indexOf(existing), true);
+      renderAll();
+      return;
+    }
+
+    if (existing) return;
+
+    const c = buildCandidates(S.data[qid], S.lesson.analysis[qid]).filter(function(x) { return x.key === key; })[0];
+
+    if (!c) return;
+
+    const slide = Object.assign({ id: newId(), questionId: qid, candidateKey: key }, c.make());
+
+    // 放在同一題最後一張後面，沒有就放最後
+    let at = S.lesson.slides.length;
+
+    for (let i = S.lesson.slides.length - 1; i >= 0; i--) {
+      if (S.lesson.slides[i].questionId === qid) {
+        at = i + 1;
+        while (at < S.lesson.slides.length && S.lesson.slides[at].kind === 'source' && S.lesson.slides[at].linkedTo) at++;
+        break;
+      }
+    }
+
+    S.lesson.slides.splice(at, 0, slide);
+    S.current = at;
+    markDirty();
+    renderAll();
+  }
+
+
+  function removeQuestion(qid) {
+
+    const used = S.lesson.slides.filter(function(s) { return s.questionId === qid; }).length;
+
+    if (used && !confirm('這題有 ' + used + ' 張投影片，一起移除嗎？')) return;
+
+    const gone = {};
+
+    S.lesson.slides.forEach(function(s) { if (s.questionId === qid) gone[s.id] = true; });
+    S.lesson.slides = S.lesson.slides.filter(function(s) { return !gone[s.id] && !gone[s.linkedTo]; });
+    S.lesson.questionIds = S.lesson.questionIds.filter(function(id) { return id !== qid; });
+    delete S.lesson.analysis[qid];
+    S.current = Math.min(S.current, Math.max(0, S.lesson.slides.length - 1));
+    markDirty();
+    renderAll();
+  }
+
+
+  /* ---------------- 選題目 ---------------- */
+
+  function openPicker(mode) {
+
+    S.pickerMode = mode;
+
+    const courseId = mode === 'add' && S.lesson ? S.lesson.courseId : (S.course && S.course.id);
+
+    if (!courseId) {
+      alert('請先建立課程');
+      return;
+    }
+
+    $('pickerList').innerHTML = '<p class="k-hint">讀取題目中……</p>';
+    $('pickerDialog').showModal();
+
+    api('getTeacherQuestions', courseId).then(function(list) {
+
+      S.questions = list;
+
+      const used = mode === 'add' ? S.lesson.questionIds : [];
+      const avail = list.filter(function(q) { return used.indexOf(q.id) < 0; });
+
+      $('pickerList').innerHTML = avail.length ? avail.map(function(q) {
+        return '<label class="cand"><input type="checkbox" value="' + escapeHtml(q.id) + '">' +
+          '<span class="ct"><span class="chip">' + escapeHtml(q.typeLabel || '申論題') + '</span>' +
+          '<span class="chip">' + (q.purpose === 'homework' ? '🏠 回家作業' : '🗣 課堂討論') + '</span>' +
+          '<div class="cn">' + escapeHtml(q.title) + '</div>' +
+          '<div class="cp">' + (q.answerCount || 0) + ' 份回答・' + escapeHtml(q.status || '') + '</div></span></label>';
+      }).join('') : '<p class="k-hint">沒有其他題目了。</p>';
+
+    }).catch(function(error) {
+      $('pickerList').innerHTML = '<p class="k-message">' + escapeHtml(error.message) + '</p>';
+    });
+  }
+
+
+  function pickDone(event) {
+
+    event.preventDefault();
+
+    const ids = Array.prototype.map.call($('pickerList').querySelectorAll('input:checked'), function(i) { return i.value; });
+
+    if (!ids.length) {
+      alert('請至少選一題');
+      return false;
+    }
+
+    $('pickerDialog').close();
+
+    if (S.pickerMode === 'new') {
+      newLesson(ids);
+      return false;
+    }
+
+    if (S.lesson.questionIds.length + ids.length > 10) {
+      alert('一份教學投影片最多 10 題');
+      return false;
+    }
+
+    S.lesson.questionIds = S.lesson.questionIds.concat(ids);
+    markDirty();
+    renderAll();
+    loadQuestionData(ids).then(renderAll);
+
+    return false;
+  }
+
+
+  /* ---------------- 投影片 ---------------- */
+
+  function quoteSize(text, count) {
+    const n = String(text || '').length;
+    const base = count === 1 ? 3.4 : count === 2 ? 2.7 : 2.3;
+    return Math.max(1.5, base - (n > 140 ? 1 : n > 80 ? 0.6 : n > 45 ? 0.3 : 0)) + 'cqw';
+  }
+
+
+  function slideHtml(s, index) {
+
+    s = s || {};
+
+    const accent = KIND_COLORS[s.kind] || '#475569';
+
+    if (s.kind === 'source') {
+
+      const src = s.source || {};
+      const url = S.thumbs[src.pageId];
+
+      // 縮圖網址過期或讀不到時，露出底下的文字
+      return '<div class="slide source">' +
+        '<div class="ph"><div><small>回到原本的簡報</small>第 ' + escapeHtml(src.index || '?') + ' 張：' + escapeHtml(src.title || '') + '</div></div>' +
+        (url ? '<img alt="原本第 ' + escapeHtml(src.index) + ' 張：' + escapeHtml(src.title) + '" src="' + escapeHtml(url) + '" referrerpolicy="no-referrer" onerror="this.remove()">' : '') +
+        '<span class="stamp">📎 原本第 ' + escapeHtml(src.index || '?') + ' 張</span></div>';
+    }
+
+    let body = '';
+
+    if (s.chart && s.chart.items && s.chart.items.length) {
+
+      const max = Math.max.apply(null, s.chart.items.map(function(i) { return i.value; }).concat([1]));
+
+      const many = s.chart.items.length > 6;
+
+      body = '<div class="chart" style="' + (many ? '--cg:.8cqw;--cf:1.8cqw;--ch:2cqw' : '') + '">' + s.chart.items.map(function(i) {
+        return '<span class="lab">' + escapeHtml(i.label) + '</span>' +
+          '<span class="track"><span class="fill ' + (i.mark || '') + '" style="display:block;width:' + (i.value / max * 100).toFixed(1) + '%"></span></span>' +
+          '<span class="val">' + escapeHtml(i.value + (s.chart.unit || '')) + '</span>';
+      }).join('') + '</div>';
+
+    } else if (s.kind === 'contrast' && (s.left || s.right)) {
+
+      body = '<div class="cols">' + [s.left, s.right].map(function(side) {
+        side = side || { title: '', quotes: [] };
+        return '<div class="col"><h4>' + escapeHtml(side.title) + '</h4>' +
+          (side.quotes || []).map(function(q) { return '<div class="quote">「' + escapeHtml(q) + '」</div>'; }).join('') + '</div>';
+      }).join('') + '</div>';
+
+    } else if (s.quotes && s.quotes.length) {
+
+      body = s.quotes.map(function(q) {
+        return '<div class="quote" style="--qs:' + quoteSize(q, s.quotes.length) + '">「' + escapeHtml(q) + '」</div>';
+      }).join('');
+
+    } else if (s.lines && s.lines.length) {
+
+      const len = s.lines.join('').length;
+
+      body = '<ul class="lines" style="--ls:' + (len > 200 ? 2 : len > 120 ? 2.3 : 2.7) + 'cqw">' +
+        s.lines.map(function(l) { return '<li>' + escapeHtml(l) + '</li>'; }).join('') + '</ul>';
+    }
+
+    const titleLen = String(s.title || '').length;
+
+    return '<div class="slide ' + escapeHtml(s.kind || 'text') + '" style="--accent:' + accent + ';--ts:' + (titleLen > 40 ? 2.8 : titleLen > 24 ? 3.2 : 3.8) + 'cqw">' +
+      '<span class="bar"></span><div class="in">' +
+      (s.tag && s.kind !== 'cover' ? '<div class="tag">' + escapeHtml(s.tag) + '</div>' : '') +
+      '<h3>' + escapeHtml(s.title || '') + '</h3>' +
+      (s.subtitle ? '<div class="sub">' + escapeHtml(s.subtitle) + '</div>' : '') +
+      (s.kind === 'cover' && s.lines && s.lines.length ? '<div class="sub">' + s.lines.map(escapeHtml).join('<br>') + '</div>'
+        : '<div class="body">' + body + '</div>') +
+      (s.ask ? '<div class="ask">💬 ' + escapeHtml(s.ask) + '</div>' : '') +
+      '</div></div>';
+  }
+
+
+  function renderStrip() {
+
+    $('strip').innerHTML = S.lesson.slides.map(function(s, i) {
+      return '<button type="button" class="mini" aria-current="' + (i === S.current) + '" aria-label="第 ' + (i + 1) + ' 張：' + escapeHtml(s.title || (s.source ? s.source.title : '')) + '" onclick="selectSlide(' + i + ')">' +
+        '<span class="no">' + (i + 1) + '</span>' + slideHtml(s, i) + '</button>';
+    }).join('') + '<button type="button" class="add" onclick="addBlank()">＋ 空白頁</button>';
+
+    const cur = $('strip').querySelector('[aria-current="true"]');
+
+    if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+
+  function field(id, label, value, opts) {
+    opts = opts || {};
+    const tag = opts.area ? 'textarea' : 'input';
+    return '<div class="k-field"><label for="f_' + id + '">' + label + (opts.hint ? ' <span class="k-hint">' + opts.hint + '</span>' : '') + '</label>' +
+      '<' + tag + ' id="f_' + id + '" data-field="' + id + '" maxlength="' + (opts.max || 300) + '"' + (opts.area ? ' rows="' + (opts.rows || 3) + '"' : '') +
+      ' oninput="editField(this)"' + (opts.area ? '>' + escapeHtml(value || '') + '</textarea>' : ' value="' + escapeHtml(value || '') + '">') + '</div>';
+  }
+
+
+  function renderWork() {
+
+    const s = S.lesson.slides[S.current];
+
+    if (!s) {
+      $('work').innerHTML = '<div class="k-card empty-work">從左邊勾選候選回答，就會出現在這裡。</div>';
+      return;
+    }
+
+    let form = '';
+
+    if (s.kind === 'source') {
+
+      form = '<p class="k-hint">這張是原本 Google 簡報的第 ' + escapeHtml(s.source.index) + ' 張「' + escapeHtml(s.source.title) + '」。匯出時會把原本那張直接複製進來。</p>' +
+        field('note', '講者備註', s.note, { area: true, max: 2000, hint: '（只有老師看得到）' });
+
+    } else {
+
+      form = (s.kind !== 'cover' ? field('tag', '小標', s.tag, { max: 30 }) : '') +
+        field('title', '標題', s.title, { max: 160 }) +
+        field('subtitle', '副標', s.subtitle, { max: 300 });
+
+      if (s.kind === 'contrast') {
+        form += '<div class="two">' +
+          field('leftTitle', '左邊標題', (s.left || {}).title, { max: 60 }) +
+          field('rightTitle', '右邊標題', (s.right || {}).title, { max: 60 }) +
+          field('leftQuotes', '左邊的學生原句', ((s.left || {}).quotes || []).join('\n'), { area: true, max: 1200, hint: '（一行一句）' }) +
+          field('rightQuotes', '右邊的學生原句', ((s.right || {}).quotes || []).join('\n'), { area: true, max: 1200, hint: '（一行一句）' }) +
+          '</div>';
+      } else if (!s.chart) {
+        form += field('quotes', '學生原句', (s.quotes || []).join('\n'), { area: true, max: 2400, rows: 4, hint: '（一行一句，最多 6 句；可以修錯字，不要放姓名）' }) +
+          field('lines', '條列文字', (s.lines || []).join('\n'), { area: true, max: 2400, hint: '（一行一點；有學生原句時不會顯示）' });
+      }
+
+      form += field('ask', '💬 追問全班', s.ask, { max: 300 }) +
+        field('note', '講者備註', s.note, { area: true, max: 2000, rows: 4, hint: '（只有老師看得到，匯出時放在備忘稿）' });
+
+      if (S.deck && s.kind !== 'cover') {
+
+        const linked = S.lesson.slides.filter(function(x) { return x.linkedTo === s.id; })[0];
+
+        form += '<div class="k-field"><label for="f_link">接著回到原本簡報的哪一張</label><select id="f_link" onchange="linkSource(this.value)">' +
+          '<option value="">（不接）</option>' +
+          S.deck.slides.map(function(d) {
+            return '<option value="' + escapeHtml(d.pageId) + '"' + (linked && linked.source.pageId === d.pageId ? ' selected' : '') + '>' + d.index + '．' + escapeHtml(shorten(d.title, 30)) + '</option>';
+          }).join('') + '</select></div>';
+      }
+    }
+
+    $('work').innerHTML =
+      '<div><div id="bigPreview">' + slideHtml(s) + '</div>' +
+        '<div class="slide-tools">' +
+          '<button type="button" class="k-btn small" onclick="moveSlide(-1)"' + (S.current === 0 ? ' disabled' : '') + '>◀ 往前</button>' +
+          '<button type="button" class="k-btn small" onclick="moveSlide(1)"' + (S.current >= S.lesson.slides.length - 1 ? ' disabled' : '') + '>往後 ▶</button>' +
+          '<button type="button" class="k-btn small" onclick="startPresent(S.current)">▶ 從這張投影</button>' +
+          '<button type="button" class="k-btn small danger" onclick="removeSlide(S.current)">刪除這張</button>' +
+          '<span class="k-hint" style="align-self:center">第 ' + (S.current + 1) + ' / ' + S.lesson.slides.length + ' 張</span>' +
+        '</div></div>' +
+      '<div class="k-card form">' + form + '</div>';
+  }
+
+
+  function renderAll() {
+
+    if (!S.lesson) return;
+
+    S.current = Math.max(0, Math.min(S.current, S.lesson.slides.length - 1));
+
+    renderCandidates();
+    renderStrip();
+    renderWork();
+    renderDeck();
+  }
+
+
+  function selectSlide(i) {
+    S.current = i;
+    renderStrip();
+    renderWork();
+  }
+
+
+  function editField(el) {
+
+    const s = S.lesson.slides[S.current];
+    const f = el.dataset.field;
+    const v = el.value;
+    const lines = function(t) { return t.split('\n').map(function(x) { return x.trim(); }).filter(Boolean); };
+
+    if (f === 'quotes') s.quotes = lines(v).slice(0, 6);
+    else if (f === 'lines') s.lines = lines(v).slice(0, 8);
+    else if (f === 'leftTitle') (s.left = s.left || { quotes: [] }).title = v;
+    else if (f === 'rightTitle') (s.right = s.right || { quotes: [] }).title = v;
+    else if (f === 'leftQuotes') (s.left = s.left || { title: '' }).quotes = lines(v).slice(0, 4);
+    else if (f === 'rightQuotes') (s.right = s.right || { title: '' }).quotes = lines(v).slice(0, 4);
+    else s[f] = v;
+
+    $('bigPreview').innerHTML = slideHtml(s);
+
+    const mini = $('strip').querySelectorAll('.mini')[S.current];
+
+    if (mini) mini.innerHTML = '<span class="no">' + (S.current + 1) + '</span>' + slideHtml(s);
+
+    markDirty();
+  }
+
+
+  function moveSlide(step) {
+
+    const list = S.lesson.slides;
+    const i = S.current;
+    const j = i + step;
+
+    if (j < 0 || j >= list.length) return;
+
+    const tmp = list[i];
+    list[i] = list[j];
+    list[j] = tmp;
+    S.current = j;
+    markDirty();
+    renderAll();
+  }
+
+
+  function removeSlide(i, quiet) {
+
+    const s = S.lesson.slides[i];
+
+    if (!s) return;
+
+    // 接在後面的「回到原本投影片」一起拿掉
+    S.lesson.slides = S.lesson.slides.filter(function(x) { return x !== s && x.linkedTo !== s.id; });
+    S.current = Math.min(i, S.lesson.slides.length - 1);
+    markDirty();
+
+    if (!quiet) renderAll();
+  }
+
+
+  function addBlank() {
+
+    S.lesson.slides.splice(S.current + 1, 0, { id: newId(), kind: 'text', tag: '', title: '新的投影片', lines: ['在右邊輸入內容'] });
+    S.current = S.current + 1;
+    markDirty();
+    renderAll();
+  }
+
+
+  function setTitle(v) {
+
+    const old = S.lesson.title;
+    const cover = S.lesson.slides.filter(function(s) { return s.kind === 'cover'; })[0];
+
+    S.lesson.title = v;
+
+    // 封面標題和原本的標題一樣（老師沒改過）時跟著變
+    if (cover && cover.title === old) cover.title = v;
+
+    markDirty();
+    renderStrip();
+
+    if (S.lesson.slides[S.current] === cover) $('bigPreview').innerHTML = slideHtml(cover);
+  }
+
+
+  /* ---------------- 原本的 Google 簡報 ---------------- */
+
+  function sideTab(which) {
+    $('tabCand').setAttribute('aria-selected', which === 'cand');
+    $('tabDeck').setAttribute('aria-selected', which === 'deck');
+    $('panelCand').hidden = which !== 'cand';
+    $('panelDeck').hidden = which !== 'deck';
+  }
+
+
+  function loadDeck(quiet) {
+
+    const url = $('deckUrl').value.trim();
+
+    if (!url) return;
+
+    $('deckMessage').textContent = '讀取中……';
+
+    api('readSourceDeck', url).then(function(deck) {
+
+      const changed = !S.lesson.source || S.lesson.source.id !== deck.id;
+
+      S.deck = deck;
+      S.lesson.source = { id: deck.id, title: deck.title, url: deck.url };
+      $('deckMessage').textContent = '';
+
+      if (changed && !quiet) markDirty();
+
+      renderDeck();
+      renderWork();
+      loadThumbs();
+
+    }).catch(function(error) {
+      $('deckMessage').textContent = error.message;
+      if (!quiet) sideTab('deck');
+    });
+  }
+
+
+  function loadThumbs() {
+
+    const ids = S.deck.slides.map(function(s) { return s.pageId; }).filter(function(id) { return !S.thumbs[id]; });
+    const batches = [];
+
+    for (let i = 0; i < ids.length; i += 40) batches.push(ids.slice(i, i + 40));
+
+    batches.reduce(function(chain, batch) {
+      return chain.then(function() {
+        return api('getSourceSlideThumbnails', S.deck.id, batch).then(function(map) {
+          Object.assign(S.thumbs, map);
+          renderDeck();
+          renderStrip();
+          renderWork();
+        });
+      });
+    }, Promise.resolve()).catch(function() { /* 沒有縮圖也可以用 */ });
+  }
+
+
+  function renderDeck() {
+
+    if (!S.deck) {
+      $('deckBox').innerHTML = '';
+      return;
+    }
+
+    const highlights = S.lesson.slides.filter(function(s) { return s.kind !== 'cover' && s.kind !== 'source'; }).length;
+
+    $('deckBox').innerHTML =
+      '<div class="deck-title"><a href="' + escapeHtml(S.deck.url) + '" target="_blank" rel="noopener">' + escapeHtml(S.deck.title) + ' ↗</a>（' + S.deck.slides.length + ' 張）</div>' +
+      '<button type="button" class="k-btn small primary" id="matchButton" onclick="aiMatch()"' + (highlights ? '' : ' disabled') + '>🤖 AI 建議每張亮點接回哪一張</button>' +
+      '<div class="deck-slides">' + S.deck.slides.map(function(d) {
+        const url = S.thumbs[d.pageId];
+        return '<div class="deck-slide"><div class="thumb">' + escapeHtml(shorten(d.title, 30)) + (url ? '<img alt="" src="' + escapeHtml(url) + '" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">' : '') + '</div>' +
+          '<div class="dt">' + d.index + '．' + escapeHtml(d.title) + '</div>' +
+          '<button type="button" class="k-btn small" onclick="insertSource(\'' + escapeHtml(d.pageId) + '\')">放到目前這張後面</button></div>';
+      }).join('') + '</div>';
+  }
+
+
+  function sourceSlideFor(pageId, linkedTo, note) {
+
+    const d = S.deck.slides.filter(function(x) { return x.pageId === pageId; })[0];
+
+    return {
+      id: newId(), kind: 'source', linkedTo: linkedTo || '',
+      title: '回到原本第 ' + d.index + ' 張：' + d.title,
+      source: { deckId: S.deck.id, pageId: d.pageId, index: d.index, title: d.title },
+      note: note || '回到原本的投影片，把剛剛的討論扣回這個概念。'
+    };
+  }
+
+
+  function insertSource(pageId) {
+
+    const cur = S.lesson.slides[S.current];
+    const s = sourceSlideFor(pageId, cur && cur.kind !== 'source' && cur.kind !== 'cover' ? cur.id : '');
+
+    S.lesson.slides.splice(S.current + 1, 0, s);
+    S.current++;
+    markDirty();
+    renderAll();
+    toast('已加入原本第 ' + s.source.index + ' 張');
+  }
+
+
+  function linkSource(pageId) {
+
+    const cur = S.lesson.slides[S.current];
+    const old = S.lesson.slides.filter(function(x) { return x.linkedTo === cur.id; })[0];
+
+    if (old) S.lesson.slides.splice(S.lesson.slides.indexOf(old), 1);
+
+    if (pageId) {
+      S.lesson.slides.splice(S.lesson.slides.indexOf(cur) + 1, 0, sourceSlideFor(pageId, cur.id));
+    }
+
+    markDirty();
+    renderStrip();
+  }
+
+
+  function aiMatch() {
+
+    const list = S.lesson.slides.filter(function(s) { return s.kind !== 'cover' && s.kind !== 'source'; });
+
+    $('matchButton').disabled = true;
+    $('matchButton').textContent = '🤖 對應中……';
+
+    api('matchLessonToSourceDeck', S.deck.id, list.map(function(s) {
+      return { key: s.id, text: [s.title, s.subtitle].concat(s.quotes || [], s.lines || []).filter(Boolean).join('／') };
+    })).then(function(res) {
+
+      let added = 0;
+
+      res.matches.forEach(function(m) {
+
+        const s = S.lesson.slides.filter(function(x) { return x.id === m.key; })[0];
+
+        if (!s) return;
+
+        const old = S.lesson.slides.filter(function(x) { return x.linkedTo === s.id; })[0];
+
+        if (old) {
+          if (old.source.pageId === m.pageId) return;
+          S.lesson.slides.splice(S.lesson.slides.indexOf(old), 1);
+        }
+
+        S.lesson.slides.splice(S.lesson.slides.indexOf(s) + 1, 0, sourceSlideFor(m.pageId, s.id, m.why ? 'AI 建議：' + m.why : ''));
+        added++;
+      });
+
+      markDirty();
+      renderAll();
+      toast(added ? '已在 ' + added + ' 張亮點後面接上原本的投影片，不需要的可以刪掉' : 'AI 沒有找到適合對應的投影片');
+
+    }).catch(function(error) {
+      alert(error.message);
+      renderDeck();
+    });
+  }
+
+
+  /* ---------------- 儲存 ---------------- */
+
+  function markDirty() {
+
+    S.dirty = true;
+    $('saveState').textContent = '尚未儲存';
+
+    clearTimeout(S.saveTimer);
+    S.saveTimer = setTimeout(saveNow, 2500);
+  }
+
+
+  function saveNow() {
+
+    clearTimeout(S.saveTimer);
+
+    if (!S.lesson) return Promise.resolve();
+
+    // 上一次還在存，存完再存一次
+    if (S.saving) {
+      S.saveAgain = true;
+      return S.saving;
+    }
+
+    S.dirty = false;
+    $('saveState').textContent = '儲存中……';
+
+    const payload = {
+      id: S.lesson.id, courseId: S.lesson.courseId, title: S.lesson.title, questionIds: S.lesson.questionIds,
+      slides: S.lesson.slides, analysis: S.lesson.analysis, source: S.lesson.source, settings: S.lesson.settings
+    };
+
+    S.saving = api('saveLesson', payload).then(function(res) {
+
+      S.saving = null;
+
+      if (!S.lesson.id) {
+        S.lesson.id = res.id;
+        history.replaceState(null, '', 'lesson.html?id=' + encodeURIComponent(res.id));
+      }
+
+      $('saveState').textContent = S.dirty ? '尚未儲存' : '已儲存 ' + res.updatedAt.slice(-5);
+
+      if (S.saveAgain) {
+        S.saveAgain = false;
+        return saveNow();
+      }
+
+    }).catch(function(error) {
+      S.saving = null;
+      S.dirty = true;
+      $('saveState').textContent = '儲存失敗';
+      toast('儲存失敗：' + error.message);
+      throw error;
+    });
+
+    return S.saving;
+  }
+
+
+  function leaveTo(url) {
+
+    if (!S.dirty && !S.saving) return true;
+
+    saveNow().then(function() { location.href = url; }).catch(function() {
+      if (confirm('還沒存好，確定要離開嗎？')) location.href = url;
+    });
+
+    return false;
+  }
+
+
+  window.addEventListener('beforeunload', function(event) {
+    if (S.dirty || S.saving) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+
+  /* ---------------- 投影、列印、匯出 ---------------- */
+
+  function startPresent(i) {
+
+    if (!S.lesson.slides.length) {
+      toast('還沒有投影片');
+      return;
+    }
+
+    S.present = Math.max(0, Math.min(i || 0, S.lesson.slides.length - 1));
+    $('present').hidden = false;
+    document.body.style.overflow = 'hidden';
+
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen().then(function() {
+        S.fullscreen = true;
+      }).catch(function() { /* 不支援全螢幕也沒關係 */ });
+    }
+
+    drawPresent();
+  }
+
+
+  function drawPresent() {
+
+    const s = S.lesson.slides[S.present];
+
+    $('stage').innerHTML = slideHtml(s);
+    $('presentCount').textContent = (S.present + 1) + ' / ' + S.lesson.slides.length;
+    $('presentNotes').textContent = s.note || '（這張沒有講者備註）';
+  }
+
+
+  function stepPresent(step) {
+
+    const next = S.present + step;
+
+    if (next < 0 || next >= S.lesson.slides.length) return;
+
+    S.present = next;
+    drawPresent();
+  }
+
+
+  function stopPresent() {
+
+    $('present').hidden = true;
+    document.body.style.overflow = '';
+    S.current = S.present;
+    S.present = -1;
+
+    if (S.fullscreen && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function() {});
+
+    S.fullscreen = false;
+
+    renderStrip();
+    renderWork();
+  }
+
+
+  function toggleNotes() {
+    const notes = $('presentNotes');
+    notes.hidden = !notes.hidden;
+    $('notesToggle').setAttribute('aria-pressed', String(!notes.hidden));
+  }
+
+
+  document.addEventListener('keydown', function(event) {
+
+    if (S.present < 0) return;
+
+    if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ' || event.key === 'Enter') { event.preventDefault(); stepPresent(1); }
+    else if (event.key === 'ArrowLeft' || event.key === 'PageUp' || event.key === 'Backspace') { event.preventDefault(); stepPresent(-1); }
+    else if (event.key === 'Escape') stopPresent();
+    else if (event.key === 'n' || event.key === 'N') toggleNotes();
+  });
+
+
+  document.addEventListener('fullscreenchange', function() {
+    // 按 Esc 離開全螢幕時，一併離開投影
+    if (!document.fullscreenElement && S.fullscreen && S.present >= 0) stopPresent();
+  });
+
+
+  function printDeck() {
+
+    if (!S.lesson.slides.length) {
+      toast('還沒有投影片');
+      return;
+    }
+
+    $('printDeck').innerHTML = S.lesson.slides.map(function(s) { return slideHtml(s); }).join('');
+    setTimeout(function() { window.print(); }, 300);
+  }
+
+
+  function openExport() {
+
+    if (!S.lesson.slides.length) {
+      toast('還沒有投影片');
+      return;
+    }
+
+    $('exportEmail').value = (S.lesson.settings && S.lesson.settings.shareEmail) || '';
+    $('exportResult').innerHTML = '';
+    $('exportGo').disabled = false;
+    $('exportDialog').showModal();
+  }
+
+
+  function doExport(event) {
+
+    event.preventDefault();
+
+    const email = $('exportEmail').value.trim();
+
+    S.lesson.settings = Object.assign({}, S.lesson.settings, { shareEmail: email });
+    $('exportGo').disabled = true;
+    $('exportResult').innerHTML = '<p class="k-hint">先儲存，再建立 Google 簡報（投影片多時需要半分鐘左右）……</p>';
+
+    S.dirty = true;
+
+    saveNow().then(function() {
+      return api('exportLessonToSlides', S.lesson.id, email);
+    }).then(function(res) {
+
+      $('exportGo').disabled = false;
+      $('exportGo').textContent = '再建立一份';
+      $('exportResult').innerHTML =
+        '<p><b>✅ 已建立：</b><a href="' + escapeHtml(res.url) + '" target="_blank" rel="noopener">打開 Google 簡報 ↗</a></p>' +
+        '<p class="k-hint">' + (res.sharedWith ? '已分享給 ' + escapeHtml(res.sharedWith) + '，會收到一封通知信。'
+          : '簡報在 ' + escapeHtml(res.owner) + ' 的雲端硬碟「AI課堂教學投影片」資料夾。') +
+        '要放進原本的簡報：在新簡報左側選取投影片 → 複製 → 到原本的簡報貼上。</p>' +
+        (res.problems.length ? '<p class="k-message">' + res.problems.map(escapeHtml).join('<br>') + '</p>' : '');
+
+    }).catch(function(error) {
+      $('exportGo').disabled = false;
+      $('exportResult').innerHTML = '<p class="k-message">' + escapeHtml(error.message) + '</p>';
+    });
+
+    return false;
+  }
+</script>
+</body>
+</html>

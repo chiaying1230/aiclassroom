@@ -29,6 +29,7 @@ window.PLATFORM_FEATURES = [
 
   { title: '教師系統',         role: 'teacher',   href: 'teacher.html',  icon: '👩‍🏫', status: 'live' },
   { title: '課堂討論',         role: 'teacher',   href: 'discuss.html',  icon: '🗣', status: 'live' },
+  { title: '教學投影片',       role: 'teacher',   href: 'lesson.html',   icon: '📑', status: 'live' },
   { title: '教材庫與 AI 助理', role: 'teacher',   href: 'rag.html',      icon: '📚', status: 'live' },
   { title: '課程管理',         role: 'teacher',   href: 'courses.html',  icon: '🗂', status: 'live' },
   { title: '帳號管理',         role: 'teacher',   href: 'accounts.html', icon: '🔑', status: 'live' },

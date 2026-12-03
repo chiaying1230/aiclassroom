@@ -576,6 +576,7 @@
       <button type="button" class="ghost" id="toolsToggle" aria-pressed="false">收起工具面板</button>
       <button type="button" class="ghost" id="chartsToggle" aria-pressed="false" onclick="toggleCharts()">📊 統計圖</button>
       <button type="button" class="ghost" id="wheelOpen" onclick="openWheel()">🎡 轉盤抽答案</button>
+      <button type="button" class="ghost" id="lessonOpen" onclick="openLessonMaker()">📑 做成教學投影片</button>
       <button type="button" class="yellow" onclick="togglePresent()">📽 投影模式</button>
     </div>
   </header>
@@ -2411,6 +2412,11 @@
   ================================================== */
 
   const wheel = { rotation: 0, pool: [], drawn: {}, history: [], spinning: false, questionId: '' };
+
+  function openLessonMaker() {
+    if (state.questionId) location.href = 'lesson.html?questionId=' + encodeURIComponent(state.questionId);
+  }
+
 
   function openWheel() {
 
